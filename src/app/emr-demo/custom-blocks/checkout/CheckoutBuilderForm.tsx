@@ -21,7 +21,7 @@ import {
 // Builder
 // ============================================================================
 
-const builderInputClass =
+export const builderInputClass =
   'h-9 w-full rounded-md border border-gray-300 bg-white px-2 text-sm';
 
 export const CheckoutBuilderForm: React.FC<
@@ -79,6 +79,22 @@ export const CheckoutBuilderForm: React.FC<
           />
           Show medication images
         </label>
+        <label className="block space-y-1">
+          <span>Price next to other options</span>
+          <select
+            value={data.optionPriceDisplay ?? 'off'}
+            onChange={(event) =>
+              handleUpdate('optionPriceDisplay', event.target.value)
+            }
+            className="w-full rounded border border-gray-300 px-2 py-1 text-sm"
+          >
+            <option value="off">Hide</option>
+            <option value="plus">Show what it adds (+$)</option>
+            <option value="plusMinus">
+              Show the difference from the selected one (+$ / -$)
+            </option>
+          </select>
+        </label>
         <label className="flex items-center gap-2">
           <input
             type="checkbox"
@@ -89,6 +105,60 @@ export const CheckoutBuilderForm: React.FC<
           />
           Show the Change dose option
         </label>
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={data.counterpartOptionsOnly ?? false}
+            onChange={(event) =>
+              handleUpdate('counterpartOptionsOnly', event.target.checked)
+            }
+          />
+          See other options: only the selected medication and its counterpart
+        </label>
+        {step === 'single' || step === 'payment' ? (
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={data.floatingCompleteButton ?? true}
+              onChange={(event) =>
+                handleUpdate('floatingCompleteButton', event.target.checked)
+              }
+            />
+            Float Complete My Order at the bottom while it is off screen
+          </label>
+        ) : null}
+        {step === 'selection' || step === 'payment' ? (
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={data.look === 'basic'}
+              onChange={(event) =>
+                handleUpdate('look', event.target.checked ? 'basic' : undefined)
+              }
+            />
+            Basic look: one column, no order summary card (Bask-style)
+          </label>
+        ) : null}
+        {(
+          <label className="block space-y-1">
+            <span>
+              {step === 'shipping'
+                ? 'Upsell offer when Continue to payment is tapped'
+                : 'Upsell offer after a plan is picked'}
+            </span>
+            <select
+              value={data.upsellModal ?? 'off'}
+              onChange={(event) =>
+                handleUpdate('upsellModal', event.target.value)
+              }
+              className="w-full rounded border border-gray-300 px-2 py-1 text-sm"
+            >
+              <option value="off">Off</option>
+              <option value="popup">Pop-up in the middle of the screen</option>
+              <option value="slideup">Slide-up from the bottom</option>
+            </select>
+          </label>
+        )}
       </div>
 
       {COPY_GROUPS.map((group) => (

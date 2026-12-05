@@ -1,5 +1,4 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-
 import type { BlockData } from '@/packages/survey-form-package/src/types';
 import {
   Check,
@@ -99,6 +98,10 @@ export const COPY_DEFAULTS = {
   planSubtitle:
     'Save even more with longer plans. Multi-month plan medication sent every three months.',
   recommendedLabel: 'Recommended',
+  // A plan offered in several pack sizes shows once, priced from its cheapest pack, and its packs follow it.
+  startingFromLabel: 'Starting from',
+  packTitle: 'Choose a pack',
+  planNames: 'Quarterly=3-month',
   savingsTemplate: 'Save {amount} per month',
   perMonthSuffix: '/mo',
   perDeliverySuffix: '/delivery',
@@ -107,6 +110,7 @@ export const COPY_DEFAULTS = {
   billedEveryDaysTemplate: 'Every {days} days',
   prepaidOnceTemplate: '{amount} for {months} months',
   prepaidOnceDaysTemplate: '{amount} for {days} days',
+  doseCountTemplate: '({doses} doses)',
 
   quoteLoadingMessage: 'Updating your plan price…',
   quoteRefreshLabel: 'Refresh price',
@@ -116,16 +120,22 @@ export const COPY_DEFAULTS = {
   addOnsSubtitle: 'Optional products',
   addOnSavingsTitle: 'Save $40 now.',
   addOnSavingsText: 'Avoid extra consultation and shipping fees later.',
-  addOnQuantityLabel: 'Quantity',
+  addOnQuantityLabel: 'Qty',
   addOnButtonLabel: 'Add to your order',
   addOnAddedLabel: 'Added to your order',
+  addOnSkipLabel: 'No thank you',
+  upsellBadge: 'One time special offer',
+  upsellTitle: 'Optimize your results with {drug}',
+  upsellProductName: '',
+  upsellDeclineLabel: 'No, thanks',
 
   benefitsTitle: '{firstName}, your plan also includes:',
   benefitsTitleFallback: 'Your plan also includes:',
   checkoutJumpLabel: 'Checkout',
 
   checkoutTitle: 'Checkout',
-  checkoutSubtitle: 'Please provide your billing information.',
+  breadcrumbRoot: '',
+  checkoutSubtitle: 'Add your payment details to complete your order.',
   shippingTitle: 'My Shipping Information',
   savedAddressesLabel: 'Saved addresses',
   newAddressLabel: 'Use a new address',
@@ -146,17 +156,17 @@ export const COPY_DEFAULTS = {
 
   summaryPlanTemplate: 'Treatment Plan: {plan}',
   summaryAddOnLabel: 'Optional add-on',
+  discountTitle: 'Discounts',
   discountPlaceholder: 'Discount code?',
   applyLabel: 'Apply',
   changeCouponLabel: 'Change',
   discountLineTemplate: 'Discount ({code})',
   shippingLineLabel: 'Free, expedited shipping',
   dueNowLabel: 'Due now:',
-  authorizationHoldLabel: 'Due now:',
   totalIfPrescribedLabel: 'Total if prescribed:',
   couponUnavailableText: 'Discount codes are unavailable right now.',
   couponEmailRequiredText: 'Verify your email to use a discount code.',
-  couponInvalidText: 'This discount code could not be applied.',
+  couponInvalidText: 'Oops! Please check the discount code (not valid).',
 
   cancelNote: 'You may cancel anytime, hassle free.',
   completeOrderLabel: 'Complete My Order',
@@ -168,20 +178,28 @@ export const COPY_DEFAULTS = {
   supportPhone: '(866) 464-8979',
 
   unavailableMessage: 'Checkout is not available for this form.',
-  emptyPlanMessage: 'This treatment has no plan options yet.',
+  emptyPlanMessage: 'Oops! Please add a plan(s) for this treatment.',
+  planRequiredMessage: 'Almost done! Please choose a delivery plan to continue.',
   verificationRequiredMessage:
     'Complete patient verification to enable secure payment.',
   incompleteDetailsMessage:
     'Complete your details and shipping address before payment.',
-  invalidEmailMessage: 'Enter a valid email before payment.',
-  ineligibleStateMessage: 'This plan is unavailable at the shipping address.',
-  paymentLoadingMessage: 'Secure payment is loading. Please try again shortly.',
+  zipStateMismatchMessage: 'Oops! Please fix the zip code.',
+  invalidEmailMessage: 'Almost done! Please enter your email address to continue.',
+  ineligibleStateMessage: "Unfortunately, {plan} can't be prescribed in {state}.",
+  paymentLoadingMessage: "We're experiencing a temporary delay. Please try again in a moment.",
   selectionChangedMessage:
     'Your selection changed. Review the updated checkout before payment.',
   paymentConfirmedMessage: 'Payment details confirmed.',
   submitErrorMessage:
     "Your order hasn't gone through yet. Your payment details are saved.",
   retryLabel: 'Try again',
+  submitPendingMessage:
+    "We've received your order and are confirming it. You can follow it in your patient portal.",
+  portalLinkLabel: 'Go to my patient portal',
+  portalLinkUrl: 'https://my.ivyrx.com/patient/ivy/login',
+  orderSuccessMessage: 'Payment successful. Taking you to your account…',
+  paymentErrorHint: 'Check your card details or try another card.',
   orderSubmittedMessage: 'Your order has been submitted.',
   paymentRequiredMessage: 'Complete payment to finish your order.',
 
@@ -207,13 +225,13 @@ export const COPY_GROUPS: {
       ['summaryToggleLabel', 'Summary toggle'],
       ['summaryPlanTemplate', 'Plan line ({plan})'],
       ['summaryAddOnLabel', 'Add-on line note'],
+      ['discountTitle', 'Discount title (basic checkout)'],
       ['discountPlaceholder', 'Discount field placeholder'],
       ['applyLabel', 'Apply button'],
       ['changeCouponLabel', 'Remove discount button'],
       ['discountLineTemplate', 'Discount line ({code})'],
       ['shippingLineLabel', 'Shipping line (empty hides it)'],
       ['dueNowLabel', 'Due now'],
-      ['authorizationHoldLabel', 'Due now when a hold is placed'],
       ['totalIfPrescribedLabel', 'Total if prescribed'],
       ['couponUnavailableText', 'Discount codes unavailable'],
       ['couponEmailRequiredText', 'Discount needs a verified email'],
@@ -255,11 +273,14 @@ export const COPY_GROUPS: {
   },
   {
     title: 'Delivery plans',
-    hint: 'Tokens: {amount}, {months}, {days}. Prepaid plans that renew use the "Billed every" lines.',
+    hint: 'Tokens: {amount}, {months}, {days}, {doses}. Prepaid plans that renew use the "Billed every" lines. The dose count shows only for medications dosed weekly; clear it to hide it.',
     fields: [
       ['planTitle', 'Section title'],
       ['planSubtitle', 'Section subtitle'],
       ['recommendedLabel', 'Recommended badge'],
+      ['startingFromLabel', 'Before the price of a plan with pack sizes'],
+      ['packTitle', 'Pack sizes title'],
+      ['planNames', 'Plan names shown (Old=New, comma-separated)'],
       ['savingsTemplate', 'Savings label'],
       ['perMonthSuffix', 'Per month suffix'],
       ['perDeliverySuffix', 'Per delivery suffix'],
@@ -268,6 +289,7 @@ export const COPY_GROUPS: {
       ['billedEveryDaysTemplate', 'Billed every N days'],
       ['prepaidOnceTemplate', 'Prepaid without renewal (months)'],
       ['prepaidOnceDaysTemplate', 'Prepaid without renewal (days)'],
+      ['doseCountTemplate', 'Dose count'],
     ],
   },
   {
@@ -289,6 +311,17 @@ export const COPY_GROUPS: {
       ['addOnQuantityLabel', 'Quantity label'],
       ['addOnButtonLabel', 'Add button'],
       ['addOnAddedLabel', 'Added state'],
+      ['addOnSkipLabel', 'Skip link under the add button (empty hides it)'],
+    ],
+  },
+  {
+    title: 'Upsell offer',
+    hint: 'Shown once a plan is picked, when "Upsell offer" is set to a pop-up or a slide-up. It offers the first add-on not yet added; Add uses the add-on button text with its price.',
+    fields: [
+      ['upsellBadge', 'Badge (empty hides it)'],
+      ['upsellTitle', 'Heading ({drug} is the product name)'],
+      ['upsellProductName', 'Product name (empty uses the catalogue name)'],
+      ['upsellDeclineLabel', 'Decline button (empty hides it)'],
     ],
   },
   {
@@ -304,6 +337,7 @@ export const COPY_GROUPS: {
     title: 'Shipping',
     fields: [
       ['checkoutTitle', 'Checkout title'],
+      ['breadcrumbRoot', 'Breadcrumb before the Shipping and Payment titles ("Checkout"); empty keeps the title alone'],
       ['checkoutSubtitle', 'Checkout subtitle'],
       ['shippingTitle', 'Shipping card title'],
       ['firstNameLabel', 'First name (shown only when the profile lacks it)'],
@@ -346,15 +380,22 @@ export const COPY_GROUPS: {
     fields: [
       ['unavailableMessage', 'No enrollment'],
       ['emptyPlanMessage', 'No plan options'],
+      ['planRequiredMessage', 'No plan chosen yet'],
       ['verificationRequiredMessage', 'Verification required'],
       ['incompleteDetailsMessage', 'Missing details'],
+      ['zipStateMismatchMessage', 'ZIP in another state ({zip}, {zipState}, {state})'],
       ['invalidEmailMessage', 'Invalid email'],
-      ['ineligibleStateMessage', 'State not eligible'],
+      ['ineligibleStateMessage', 'State not eligible ({plan}, {state})'],
       ['paymentLoadingMessage', 'Payment still loading'],
       ['selectionChangedMessage', 'Selection changed during payment'],
       ['paymentConfirmedMessage', 'Payment confirmed'],
       ['submitErrorMessage', 'Order not submitted'],
       ['retryLabel', 'Retry button'],
+      ['submitPendingMessage', 'Order sent, not confirmed yet'],
+      ['portalLinkLabel', 'Patient portal link'],
+      ['portalLinkUrl', 'Patient portal URL'],
+      ['orderSuccessMessage', 'Order placed (before the account opens)'],
+      ['paymentErrorHint', 'Next step under a card error'],
       ['orderSubmittedMessage', 'Order already submitted'],
       ['paymentRequiredMessage', 'Payment missing at submit'],
     ],
@@ -387,12 +428,14 @@ export const readDisclaimers = (block: BlockData): string[] =>
 
 export const STEP_COPY_DEFAULTS = {
   selectionContinueLabel: 'Continue to shipping',
-  selectionMissingMessage: 'Choose your medication and plan to continue.',
+  selectionMissingMessage: 'Almost done! Please choose a medication and plan to continue.',
   shippingContinueLabel: 'Continue to payment',
   shipToTemplate: 'Shipping to {address}',
   editAddressLabel: 'Edit',
-  addressMissingMessage: 'Add your shipping address before you pay.',
+  addressMissingMessage: 'Almost done! Please enter your shipping address to continue.',
   addressMissingLabel: 'Go to shipping',
+  orderRecapTitle: 'Your order',
+  changeChoicesLabel: 'Change',
 };
 
 export type StepCopyKey = keyof typeof STEP_COPY_DEFAULTS;
@@ -413,6 +456,8 @@ export const STEP_COPY_GROUP: {
     ['editAddressLabel', 'Payment: edit address link'],
     ['addressMissingMessage', 'Payment: no address yet'],
     ['addressMissingLabel', 'Payment: link back to shipping'],
+    ['orderRecapTitle', 'Payment, basic look: order recap title'],
+    ['changeChoicesLabel', 'Payment, basic look: link back to Your plan'],
   ],
 };
 

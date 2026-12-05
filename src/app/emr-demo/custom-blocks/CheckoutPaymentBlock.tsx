@@ -73,6 +73,7 @@ export const CheckoutPaymentBlock: BlockDefinition = {
     isEndBlock: false,
     showDrugImages: true,
     showTitrationOptions: true,
+    floatingCompleteButton: true,
     benefits: DEFAULT_BENEFITS,
     disclaimers: [],
     preferredMedicationRules: DEFAULT_PREFERRED_MEDICATION_RULES,

@@ -1,5 +1,4 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-
 import type { Copy } from './copy';
 
 export type EnrollmentModule = any;
@@ -7,6 +6,67 @@ export type EnrollmentModule = any;
 // ============================================================================
 // Formatting and data helpers
 // ============================================================================
+
+// The first three digits of a US ZIP give its state (USPS prefixes). Territory and military
+// prefixes (PR, VI, GU, APO/FPO) are left out on purpose: those ZIPs are not checked.
+export const ZIP3_STATES: [number, number, string][] = [
+  [5, 5, 'NY'], [10, 27, 'MA'], [28, 29, 'RI'], [30, 38, 'NH'], [39, 49, 'ME'],
+  [50, 54, 'VT'], [55, 55, 'MA'], [56, 59, 'VT'], [60, 69, 'CT'], [70, 89, 'NJ'],
+  [100, 149, 'NY'], [150, 196, 'PA'], [197, 199, 'DE'], [200, 200, 'DC'], [201, 201, 'VA'],
+  [202, 205, 'DC'], [206, 219, 'MD'], [220, 246, 'VA'], [247, 268, 'WV'], [270, 289, 'NC'],
+  [290, 299, 'SC'], [300, 319, 'GA'], [320, 339, 'FL'], [341, 349, 'FL'], [350, 369, 'AL'],
+  [370, 385, 'TN'], [386, 397, 'MS'], [398, 399, 'GA'], [400, 427, 'KY'], [430, 459, 'OH'],
+  [460, 479, 'IN'], [480, 499, 'MI'], [500, 528, 'IA'], [530, 549, 'WI'], [550, 567, 'MN'],
+  [569, 569, 'DC'], [570, 577, 'SD'], [580, 588, 'ND'], [590, 599, 'MT'], [600, 629, 'IL'],
+  [630, 658, 'MO'], [660, 679, 'KS'], [680, 693, 'NE'], [700, 714, 'LA'], [716, 729, 'AR'],
+  [730, 732, 'OK'], [733, 733, 'TX'], [734, 749, 'OK'], [750, 799, 'TX'], [800, 816, 'CO'],
+  [820, 831, 'WY'], [832, 838, 'ID'], [840, 847, 'UT'], [850, 865, 'AZ'], [870, 884, 'NM'],
+  [885, 885, 'TX'], [889, 898, 'NV'], [900, 961, 'CA'], [967, 968, 'HI'], [970, 979, 'OR'],
+  [980, 994, 'WA'], [995, 999, 'AK'],
+];
+
+// ZIPs that sit across a state line, or belong to a state other than their prefix's: they pass
+// for these states too.
+export const ZIP_EXTRA_STATES: Record<string, string[]> = {
+  '03579': ['ME'], '06390': ['NY'], '20588': ['MD'], '42223': ['TN'], '57724': ['MT'], '59221': ['ND'],
+  '63673': ['IL'], '71749': ['LA'], '73949': ['TX'], '75502': ['AR'], '79837': ['NM'],
+  '81137': ['NM'], '82082': ['NE'], '83414': ['WY'], '84536': ['AZ'], '86044': ['UT'],
+  '86514': ['UT', 'NM'], '86515': ['NM'], '87328': ['AZ'], '88063': ['TX'], '89439': ['CA'],
+  '97635': ['CA'], '99362': ['OR'],
+};
+
+// The states a ZIP belongs to; empty when the ZIP isn't checked.
+export const zipStates = (zip: string | null | undefined): string[] => {
+  const five = String(zip ?? '').trim().slice(0, 5);
+  if (!/^\d{5}$/.test(five)) return [];
+  const prefix = Number(five.slice(0, 3));
+  const base = ZIP3_STATES.filter(([from, to]) => prefix >= from && prefix <= to).map(
+    ([, , state]) => state,
+  );
+  return base.length ? [...base, ...(ZIP_EXTRA_STATES[five] ?? [])] : [];
+};
+
+export const stateName = (code: string): string =>
+  US_STATES.find(([value]) => value === code)?.[1] ?? code;
+
+// "Unfortunately, GLP-1 Weight Loss can't be prescribed in Texas." Tokens {plan} and {state}.
+export const ineligibleStateText = (module: any, copy: Copy, address: any): string =>
+  fill(copy.ineligibleStateMessage, {
+    plan: String(module?.plan?.name ?? '').trim() || 'this plan',
+    state: address?.state ? stateName(address.state) : 'your state',
+  });
+
+// "ZIP 27601 is in North Carolina, not Arizona." when the ZIP and the State disagree.
+export const zipStateError = (address: any, copy: Copy): string | null => {
+  const states = zipStates(address?.zip);
+  const picked = String(address?.state ?? '').trim().toUpperCase();
+  if (!states.length || !picked || states.includes(picked)) return null;
+  return fill(copy.zipStateMismatchMessage, {
+    zip: String(address.zip).trim().slice(0, 5),
+    zipState: stateName(states[0]),
+    state: stateName(picked),
+  });
+};
 
 export const US_STATES: [string, string][] = [
   ['AL', 'Alabama'],
@@ -61,6 +121,25 @@ export const US_STATES: [string, string][] = [
   ['WI', 'Wisconsin'],
   ['WY', 'Wyoming'],
 ];
+
+// The price shown beside an option in the "See other options" and "Change dose"
+// lists. 'off' shows none, 'plus' shows what the option adds to the plan, and
+// 'plusMinus' shows how much more or less each other option costs than the
+// selected one.
+export const optionPriceAside = (
+  mode: string,
+  price: number,
+  selectedPrice: number,
+  selected: boolean,
+): string | undefined => {
+  if (mode === 'plusMinus') {
+    const diff = price - selectedPrice;
+    if (selected || Math.abs(diff) < 0.005) return undefined;
+    return `${diff > 0 ? '+' : '-'}${formatMoney(Math.abs(diff))}`;
+  }
+  if (mode === 'plus') return price > 0 ? `+${formatMoney(price)}` : undefined;
+  return undefined;
+};
 
 export const formatMoney = (amount: number, exact = false): string => {
   const value = Number(amount) || 0;
@@ -160,6 +239,31 @@ export const getPhaseDrugName = (phase: any, drug: any): string =>
   phase?.drug_name ||
   drug?.drug_name ||
   'Medication';
+
+// Plans store a strength as "10 mg", "10mg" or a bare "10"; a bare number takes the unit from the drug's name
+// ("... 10 mg") or its dosage unit.
+export const DOSE_UNIT_PATTERN = '(mg|mcg|µg|ml|iu|units?)';
+
+export const doseText = (strength: unknown, phase: any, drug: any): string => {
+  const value = String(strength ?? '').trim();
+  // "10mg" and "10 mg" read the same; keep one space between the number and its unit.
+  const withUnit = value.match(new RegExp(`^(\\d+(?:\\.\\d+)?)\\s*${DOSE_UNIT_PATTERN}$`, 'i'));
+  if (withUnit) return `${withUnit[1]} ${withUnit[2]}`;
+  if (!/^\d+(\.\d+)?$/.test(value)) return value;
+  const number = value.replace('.', '\\.');
+  const inName = new RegExp(`(?:^|[^\\d.])${number}\\s*${DOSE_UNIT_PATTERN}\\b`, 'i');
+  for (const name of [getPhaseDrugName(phase, drug), phase?.drug_name, drug?.drug_name]) {
+    const match = typeof name === 'string' ? name.match(inName) : null;
+    if (match) return `${value} ${match[1]}`;
+  }
+  const unit = String(drug?.dosage_unit ?? '').trim();
+  if (new RegExp(`^${DOSE_UNIT_PATTERN}$`, 'i').test(unit)) return `${value} ${unit}`;
+  // A cycle named after another strength still shares its drug's unit.
+  const anyUnit = new RegExp(`\\d\\s*${DOSE_UNIT_PATTERN}\\b`, 'i');
+  const named = [phase?.drug_name, drug?.drug_name].find((name) => typeof name === 'string' && anyUnit.test(name));
+  const found = named?.match(anyUnit)?.[1];
+  return found ? `${value} ${found}` : value;
+};
 
 export const getActivePhases = (drug: any): any[] =>
   drug?.has_phases
@@ -282,13 +386,18 @@ export const prepaidAmounts = (
     choice?.price != null
       ? Number(choice.price) || 0
       : Number(option.base_price_cents ?? 0) / 100;
+  // A code checked on a page before Payment shows its discount until Payment's quote prices it.
+  const coupon = dataObject(module.getCheckoutCouponData?.());
+  const discount = coupon.couponCode
+    ? Math.min(subtotal, Math.max(0, Number(coupon.discountAmount ?? 0)))
+    : 0;
   return {
     option,
     quote: null,
     subtotal,
-    discount: 0,
-    total: subtotal,
-    couponCode: '',
+    discount,
+    total: subtotal - discount,
+    couponCode: coupon.couponCode ? String(coupon.couponCode) : '',
   };
 };
 
@@ -406,6 +515,11 @@ export const getAuthToken = (
     ? (module.getPatientAuthToken?.() ?? null)
     : null;
 
+// The plan's billing can collect payment at enrollment submission: the payment form then only saves the card, and the
+// platform places the hold or charge at final submit from the checkout data.
+export const isPaymentDeferred = (module: EnrollmentModule | undefined): boolean =>
+  module?.isPaymentDeferred?.() === true;
+
 export const isPaymentComplete = (
   answer: unknown,
   module?: EnrollmentModule,
@@ -420,6 +534,14 @@ export const isPaymentComplete = (
   if (
     checkout.billingOptionId != null &&
     (!quoteIsLive(checkout.quote) || !checkout.draft?.billingTermsAccepted)
+  )
+    return false;
+  // With payment at final submit the platform holds against the draft's quote, so the draft must carry the live one.
+  if (
+    isPaymentDeferred(module) &&
+    checkout.billingOptionId != null &&
+    (checkout.draft?.billingCheckoutUuid !== purchase?.checkout_uuid ||
+      checkout.draft?.billingQuote?.hash !== checkout.quote?.hash)
   )
     return false;
 
@@ -445,14 +567,17 @@ export const shippingError = (
     !address?.line1?.trim() ||
     !address.city?.trim() ||
     !address.state ||
-    !address.zip?.trim()
+    // Five digits; a saved address may carry ZIP+4.
+    !/^\d{5}(-\d{4})?$/.test(address.zip?.trim() ?? '')
   )
     return copy.incompleteDetailsMessage;
+  const zipProblem = zipStateError(address, copy);
+  if (zipProblem) return zipProblem;
   if (!module.isValidPatientEmail(patient.email))
     return copy.invalidEmailMessage;
   const eligibility = module.validateAddressStateForEmrPlan(address);
   if (!eligibility.valid)
-    return eligibility.error || copy.ineligibleStateMessage;
+    return ineligibleStateText(module, copy, address);
 
   return null;
 };
@@ -516,6 +641,7 @@ export const completePayment = (
   const error = checkoutError(module, copy, prepaid);
   if (error) throw new Error(error);
   if (!checkout.draft) throw new Error(copy.incompleteDetailsMessage);
+  const intentId = isPaymentDeferred(module) ? undefined : paymentIntentId;
   module.setCheckoutData({
     ...checkout.draft,
     ...billingDraft(module, checkout, prepaid.purchase),
@@ -524,12 +650,12 @@ export const completePayment = (
     emrDrugSelection: checkout.selection?.drugSelection,
     patientVitalId: module.getVitalId() ?? undefined,
     stripePaymentMethodId: paymentMethodId,
-    stripePaymentIntentId: paymentIntentId,
+    stripePaymentIntentId: intentId,
     total: checkout.total,
   });
   module.setCheckoutPaymentData({
     stripePaymentMethodId: paymentMethodId,
-    stripePaymentIntentId: paymentIntentId,
+    stripePaymentIntentId: intentId,
     total: checkout.total,
   });
 
@@ -554,7 +680,71 @@ export interface PlanChoice {
   recommended: boolean;
   // How many times an optional product's per-refill price is charged for this choice.
   addOnUnits: number;
+  // "(48 doses)" for a plan of weekly doses; empty otherwise.
+  doseLabel: string;
+  // Choices of one plan in different pack sizes share a group; a plan without packs is a group of its own.
+  group: string;
+  groupName: string;
+  // "12 tablets" when the plan comes in pack sizes; empty otherwise.
+  packLabel: string;
+  packQuantity: number;
+  // The plan's default pack, picked first when the patient picks the plan.
+  packDefault: boolean;
 }
+
+export interface PlanGroup {
+  key: string;
+  name: string;
+  hasPacks: boolean;
+  choices: PlanChoice[];
+  // The cheapest pack, whose price the plan shows.
+  starting: PlanChoice;
+  recommended: boolean;
+  savings: number;
+}
+
+// A plan's pack size from its EMR variant ("12 tablets"), or empty when the plan has no packs.
+export const packText = (variant: any): string => {
+  const quantity = Number(variant?.pack_quantity);
+  if (!variant?.uniemr_pack_id || !Number.isFinite(quantity) || quantity <= 0)
+    return '';
+  return [String(quantity), variant.pack_quantity_unit].filter(hasText).join(' ');
+};
+
+// The plan choices as the patient picks them: one entry per plan, its packs inside, in the order the plans come.
+export const planGroups = (choices: PlanChoice[]): PlanGroup[] => {
+  const groups = new Map<string, PlanGroup>();
+  for (const choice of choices) {
+    const group = groups.get(choice.group) ?? {
+      key: choice.group,
+      name: choice.groupName,
+      hasPacks: Boolean(choice.packLabel),
+      choices: [],
+      starting: choice,
+      recommended: false,
+      savings: 0,
+    };
+    group.choices.push(choice);
+    if (choice.displayPrice < group.starting.displayPrice) group.starting = choice;
+    group.recommended ||= choice.recommended;
+    group.savings = Math.max(group.savings, choice.savings);
+    groups.set(choice.group, group);
+  }
+  return Array.from(groups.values(), (group) => ({
+    ...group,
+    choices: [...group.choices].sort((a, b) => a.packQuantity - b.packQuantity),
+  }));
+};
+
+// The plan names the block shows in place of the plan's own, from "Old=New" pairs separated by commas or new lines.
+export const renamePlan = (name: string, names: string): string => {
+  for (const pair of names.split(/[,\n]/)) {
+    const [from, to] = pair.split('=').map((part) => part.trim());
+    if (from && to && from.toLowerCase() === name.trim().toLowerCase())
+      return to;
+  }
+  return name;
+};
 
 export const choiceKey = (variantId: string, billingOptionId: number | null) =>
   billingOptionId == null
@@ -585,6 +775,49 @@ export const medicationAddOnPerUnit = (module: EnrollmentModule): number => {
   return total;
 };
 
+// Days between doses for a weekly schedule ("Once weekly", "Twice weekly", "Every 2 weeks"); 0 for any other schedule.
+export const weeklyDoseIntervalDays = (frequency: unknown): number => {
+  const text = String(frequency ?? '').toLowerCase();
+  const every = text.match(/every\s+(\d+)\s+weeks?/);
+  if (every) return 7 * Number(every[1]);
+  if (!/\b(weekly|a week|per week)\b/.test(text)) return 0;
+  const times = /\btwice\b/.test(text)
+    ? 2
+    : /\b(three|3)\s+times\b/.test(text)
+      ? 3
+      : 1;
+  return 7 / times;
+};
+
+// Doses in one refill of the chosen medications, from their weekly schedule and days' supply: a 28-day once-weekly
+// GLP-1 refill is 4. Before a medication is chosen, the plan's medications count. 0 when a schedule isn't weekly or
+// the medications don't agree, so plans without weekly doses show no count.
+export const dosesPerRefill = (module: EnrollmentModule): number => {
+  const chosen: Array<[any, string | null]> = [];
+  const offered: Array<[any, string | null]> = [];
+  for (const group of module.getDrugGroups?.() ?? []) {
+    const selectedIds: any[] = module.getDrugGroupSelection?.(group.id) ?? [];
+    for (const drug of group.drugs ?? []) {
+      offered.push([drug, null]);
+      if (selectedIds.includes(drug.id))
+        chosen.push([drug, module.getGroupDrugPhase?.(group.id, drug.id) ?? null]);
+    }
+  }
+  for (const drug of module.getStandaloneDrugs?.() ?? []) {
+    offered.push([drug, null]);
+    chosen.push([drug, module.getStandaloneDrugPhase?.(drug.id) ?? null]);
+  }
+  const counts = (chosen.length ? chosen : offered).map(([drug, phaseId]) => {
+    const phase = getSelectedPhase(drug, phaseId);
+    const interval = weeklyDoseIntervalDays(phase?.frequency ?? drug?.frequency);
+    const days = Number(phase?.days_supply ?? drug?.days_supply ?? 0);
+    return interval > 0 && days > 0 ? Math.round(days / interval) : 0;
+  });
+  return counts.length > 0 && counts.every((count) => count === counts[0])
+    ? counts[0]
+    : 0;
+};
+
 // Every purchase choice for the plan: per-refill variants plus, with the EMR utils, prepaid billing options.
 export const planChoices = (
   module: EnrollmentModule,
@@ -612,6 +845,13 @@ export const planChoices = (
     (choice) => choice.billingOptionId == null || prepaidAllowed,
   );
   const addOnPerUnit = medicationAddOnPerUnit(module);
+  // Optional medications show as their own line in the order summary, so plan prices leave them out and stay as advertised.
+  const optionalPerUnit = (module.getOptionalDrugs?.() ?? [])
+    .filter((drug: any) => module.isOptionalDrugSelected?.(drug.id))
+    .reduce(
+      (sum: number, drug: any) => sum + (Number(module.getDrugPrice?.(drug)) || 0),
+      0,
+    );
   const options: any[] = module.plan?.billing_options ?? [];
   const selectedKey = choiceKey(
     module.getSelectedEmrVariantId?.() ?? '',
@@ -623,7 +863,11 @@ export const planChoices = (
     Number(choice.variant?.default_refill_cycle_days ?? 0) *
     Math.max(1, Number(choice.supplyCount ?? 1));
   const months = (choice: any): number =>
-    days(choice) > 0 && days(choice) % 30 === 0 ? days(choice) / 30 : 0;
+    days(choice) > 0 && days(choice) % 30 === 0
+      ? days(choice) / 30
+      : days(choice) > 0 && days(choice) % 28 === 0
+        ? days(choice) / 28
+        : 0;
   const amount = (choice: any): number => {
     if (choice.billingOptionId != null)
       return choice.key === selectedKey && quote
@@ -639,33 +883,65 @@ export const planChoices = (
     );
     return price + addOnPerUnit * bundle;
   };
+  // A prepaid bundle ships its variant's refill supplyCount times, so a 12-month bundle counts 12 months of add-ons.
+  const addOnUnits = (choice: any): number =>
+    Math.max(1, Number(choice.supplyCount ?? 1)) *
+    Math.max(1, Number(choice.variant?.default_dispense_bundle_size ?? 1));
+  const billingOption = (choice: any): any =>
+    choice.billingOptionId != null
+      ? options.find((candidate) => candidate.id === choice.billingOptionId)
+      : null;
+  // The selected optional medications inside a choice's price; an inclusive bundle price has none.
+  const optionalPart = (choice: any): number =>
+    billingOption(choice)?.pricing_rules?.mode === 'inclusive'
+      ? 0
+      : optionalPerUnit * addOnUnits(choice);
   // Savings compare the choices' own prices, which count medication add-ons the same way for every plan.
-  const listPrice = (choice: any): number => Number(choice.price) || 0;
-  const monthlyBaseline = Math.max(
-    0,
-    ...choices
-      .filter((choice) => choice.billingOptionId == null && months(choice) > 0)
-      .map((choice) => listPrice(choice) / months(choice)),
-  );
+  const listPrice = (choice: any): number =>
+    Math.max(0, (Number(choice.price) || 0) - optionalPart(choice));
+  // Savings compare plans of the same pack size per month: a 36-tablet Quarterly against a 12-tablet Monthly.
+  const perMonthPack = (choice: any): string => {
+    const quantity = packText(choice.variant) ? Number(choice.variant.pack_quantity) : 0;
+    return quantity && months(choice) ? String(Math.round((quantity / months(choice)) * 100)) : '';
+  };
+  const monthlyBaseline = (choice: any): number =>
+    Math.max(
+      0,
+      ...choices
+        .filter(
+          (other) =>
+            other.billingOptionId == null &&
+            months(other) > 0 &&
+            perMonthPack(other) === perMonthPack(choice),
+        )
+        .map((other) => listPrice(other) / months(other)),
+    );
   const hasDefault = choices.some((choice) => choice.isDefault);
+  const refillDoses = dosesPerRefill(module);
 
   return choices.map((choice) => {
     const prepaid = choice.billingOptionId != null;
     const duration = months(choice);
-    const total = amount(choice);
+    const total = Math.max(0, amount(choice) - optionalPart(choice));
     // Ivy shows per-month prices in whole dollars, so the price and the savings round on their own and the struck-out
     // price (their sum) stays whole too. Totals that are charged keep their cents.
     const monthlyPrice = duration ? Math.round(total / duration) : total;
     const savings = duration
       ? Math.max(
           0,
-          Math.round(monthlyBaseline) -
+          Math.round(monthlyBaseline(choice)) -
             Math.round(listPrice(choice) / duration),
         )
       : 0;
-    const option = prepaid
-      ? options.find((candidate) => candidate.id === choice.billingOptionId)
-      : null;
+    const option = billingOption(choice);
+    const pack = packText(choice.variant);
+    const planName = renamePlan(
+      (pack && choice.variant?.uniemr_variant_name) ||
+        choice.label ||
+        module.getVariantLabel?.(choice.variant) ||
+        '',
+      copy.planNames,
+    );
     const renews =
       !prepaid ||
       (option?.effective_renewal_policy ?? option?.renewal_policy) ===
@@ -692,7 +968,10 @@ export const planChoices = (
       key: choice.key,
       variantId: choice.variantId,
       billingOptionId: choice.billingOptionId ?? null,
-      name: choice.label || module.getVariantLabel?.(choice.variant) || '',
+      name: renamePlan(
+        choice.label || module.getVariantLabel?.(choice.variant) || '',
+        copy.planNames,
+      ),
       amount: total,
       displayPrice: monthlyPrice,
       suffix: duration
@@ -710,10 +989,24 @@ export const planChoices = (
       recommended: hasDefault
         ? Boolean(choice.isDefault)
         : !prepaid && Boolean(choice.variant?.is_default),
-      // A prepaid bundle ships its variant's refill supplyCount times, so a 12-month bundle counts 12 months of add-ons.
-      addOnUnits:
-        Math.max(1, Number(choice.supplyCount ?? 1)) *
-        Math.max(1, Number(choice.variant?.default_dispense_bundle_size ?? 1)),
+      addOnUnits: addOnUnits(choice),
+      doseLabel: refillDoses ? fill(copy.doseCountTemplate, { doses: refillDoses * addOnUnits(choice) }) : '',
+      group: pack
+        ? JSON.stringify([
+            choice.variant?.uniemr_variant_id ?? choice.variantId,
+            prepaid ? [choice.label, choice.supplyCount, choice.renewalPolicy] : null,
+          ])
+        : choice.key,
+      groupName: pack && prepaid ? `${planName} · ${choice.label}` : planName,
+      packLabel: pack,
+      packQuantity: pack ? Number(choice.variant.pack_quantity) : 0,
+      packDefault: Boolean(
+        pack &&
+          (choice.variant?.pack_options ?? []).some(
+            (option: any) =>
+              option?.is_default && option.id === choice.variant.uniemr_pack_id,
+          ),
+      ),
     };
   });
 };
@@ -771,7 +1064,7 @@ export const toAddressDraft = (address: any): AddressDraft => ({
 // ============================================================================
 
 // Curly and straight apostrophes, case and spacing differ between the intake's options and the rule text.
-const normalizeAnswer = (value: unknown): string =>
+export const normalizeAnswer = (value: unknown): string =>
   String(value ?? '')
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/\s+/g, ' ')
@@ -779,7 +1072,7 @@ const normalizeAnswer = (value: unknown): string =>
     .toLowerCase();
 
 // A selectable box stores a string, an array of strings, or an option object with a label or value.
-const answerTexts = (value: unknown): string[] => {
+export const answerTexts = (value: unknown): string[] => {
   if (Array.isArray(value)) return value.flatMap(answerTexts);
   if (value && typeof value === 'object') {
     const option = value as Record<string, unknown>;
@@ -835,4 +1128,18 @@ export const findPreferredDrug = (
     return { groupId: group.id, drug, current: false };
   }
   return null;
+};
+
+// The selected medication first, then the others with the same formulation (Tirzepatide + B Vitamin beside
+// Semaglutide + B Vitamin), so the patient compares like with like. Every medication when none shares it.
+export const counterpartDrugs = (drugs: any[], current: any): any[] => {
+  const formulation = (drug: any) => {
+    const name = normalizeAnswer(drug?.drug_name);
+    return name.includes(' ') ? name.slice(name.indexOf(' ')) : '';
+  };
+  const own = formulation(current);
+  const same = own
+    ? drugs.filter((drug) => drug.id !== current.id && formulation(drug) === own)
+    : [];
+  return same.length ? [current, ...same] : drugs;
 };

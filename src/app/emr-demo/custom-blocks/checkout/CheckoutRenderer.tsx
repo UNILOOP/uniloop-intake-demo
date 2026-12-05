@@ -1,5 +1,4 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-
 import { useSurveyForm } from '@/packages/survey-form-package/src/context/SurveyFormContext';
 import { cn } from '@/packages/survey-form-package/src/lib/utils';
 import { themes } from '@/packages/survey-form-package/src/themes';
@@ -8,6 +7,7 @@ import {
   ArrowRight,
   Check,
   ChevronDown,
+  ChevronRight,
   Loader2,
   Lock,
   Phone,
@@ -32,8 +32,11 @@ import {
   GradientText,
   InlineMessage,
   MediaTile,
+  MEDICATION_ROW_CSS,
   PrimaryButton,
   RadioMark,
+  UpsellLook,
+  UpsellModal,
 } from './atoms';
 import {
   BENEFIT_ICONS,
@@ -51,10 +54,12 @@ import {
   checkoutState,
   choiceKey,
   completePayment,
+  counterpartDrugs,
   dataObject,
   describeAddress,
-  findPreferredDrug,
+  doseText,
   fill,
+  findPreferredDrug,
   formatMoney,
   getActivePhases,
   getAddOnUnitPrice,
@@ -65,24 +70,31 @@ import {
   getSelectedPhase,
   hasPatientContact,
   hasText,
+  ineligibleStateText,
   invalidateCoupon,
   isPaymentComplete,
+  isPaymentDeferred,
   matchPreferredMedication,
   mix,
+  optionPriceAside,
   patientContact,
   phaseCycleLabel,
+  PlanChoice,
   planChoices,
+  PlanGroup,
+  planGroups,
   quoteIsLive,
   selectedBillingOptionId,
   shippingError,
   supportsPrepaid,
   toAddressDraft,
-  US_STATES,
-  withAlpha,
   type AddressDraft,
   type BillingPurchase,
   type EnrollmentModule,
   type PrepaidState,
+  US_STATES,
+  withAlpha,
+  zipStates,
 } from './pricing';
 import {
   cardClass,
@@ -98,23 +110,26 @@ import {
   medicationNameClass,
   neutralVars,
   optionRadius,
+  pageTitleClass,
   secondaryTone,
   softShadow,
+  stepHeadingClass,
   stepTitle,
-  stepTitleClass,
+  subtitleStyle,
 } from './styles';
 
 // Two columns need a desktop viewport and enough room inside the form container.
-const WIDE_VIEWPORT_QUERY = '(min-width: 992px)';
-const WIDE_BLOCK_MIN_WIDTH = 720;
+export const WIDE_VIEWPORT_QUERY = '(min-width: 992px)';
+export const WIDE_BLOCK_MIN_WIDTH = 720;
 // Core pads the form 24-32px on each side; anything wider is a layout this block should not reach over.
-const MAX_EDGE_BLEED = 48;
+export const MAX_EDGE_BLEED = 48;
 
 // ============================================================================
 // Renderer
 // ============================================================================
 
-interface MedicationItem {
+export interface MedicationItem {
+  multi?: boolean;
   key: string;
   group: any | null;
   drug: any;
@@ -129,10 +144,27 @@ export interface CheckoutRendererProps extends BlockRendererProps {
   // single: the whole checkout on one page. shipping and payment: the pages of the two-page checkout. selection: the
   // first page of the three-page checkout (medication, plan and add-ons), before shipping and payment.
   step?: CheckoutStep;
+  // basic: the Bask-style page, one column at every width, no order summary card, the discount field open and a
+  // floating Complete My Order. It follows the Shipping page, so it shows the address only when it is missing.
+  look?: 'standard' | 'basic';
 }
 
+// An add-on's count and unit ("15 tablets"), or nothing when the plan gives no count.
+export const addOnQuantity = (drug: any): string =>
+  drug.quantity != null && drug.quantity !== ''
+    ? [
+        // Plans store counts as decimals ("15.00"); a whole count reads as "15".
+        Number.isFinite(Number(drug.quantity))
+          ? String(Number(drug.quantity))
+          : drug.quantity,
+        drug.quantity_unit,
+      ]
+        .filter((part) => part != null && part !== '')
+        .join(' ')
+    : '';
+
 // The first block of a type anywhere in the form.
-const findBlock = (node: any, type: string): any => {
+export const findBlock = (node: any, type: string): any => {
   if (!node || typeof node !== 'object') return null;
   if (node.type === type) return node;
   for (const item of node.items ?? []) {
@@ -144,39 +176,43 @@ const findBlock = (node: any, type: string): any => {
 
 // One order at a time across the two pages: Back and forward remount the Payment block, and a fresh mount must not
 // start a second submit while the first is still checking the session.
-const orderInFlight = { current: false };
+export const orderInFlight = { current: false };
 // A card confirmation in flight. Back stays usable meanwhile, so a page mounted during it must not change the order the
 // card is being confirmed for.
-const paymentInFlight = { current: false };
+export const paymentInFlight = { current: false };
 
 // What the two-page checkout keeps between its pages for one plan and patient. `pickedFor` and `preferredFor` hold the
 // intake answers the patient chose a medication under, or a preferred medication was applied for, so a remount
 // undoes neither and new answers apply again. `notice` is the message that applying left, and `coupon` the prepaid
 // code, which otherwise lives only in the Payment page's state. `load` marks the page load that wrote the medication
 // fields: a reload starts the order from the plan's default medication again, so they no longer hold after one.
-interface CheckoutMemory {
+// `planPicked` marks that the patient chose a delivery plan on this page load; until then no plan shows as chosen.
+export interface CheckoutMemory {
   patient?: string;
   load?: string;
   pickedFor?: string;
+  planPicked?: boolean;
+  // The upsell offer shows once per visit, across the pages of a multi-page checkout.
+  upsellShown?: boolean;
   preferredFor?: string;
   notice?: { status: 'applied' | 'kept' | 'none'; drugs: string };
   coupon?: string;
 }
 
-const memoryKey = (module: EnrollmentModule): string =>
+export const memoryKey = (module: EnrollmentModule): string =>
   `uniloop-checkout:${module?.slug ?? dataObject(module?.plan).id ?? ''}`;
 
-const memoryPatient = (module: EnrollmentModule): string | undefined => {
+export const memoryPatient = (module: EnrollmentModule): string | undefined => {
   const id = dataObject(module?.getStoredPatient?.()).id;
   return id == null ? undefined : String(id);
 };
 
 // Both checkout blocks share it, and it changes only when the page reloads.
-const pageLoad = (): string => String(window.performance?.timeOrigin ?? '');
+export const pageLoad = (): string => String(window.performance?.timeOrigin ?? '');
 
 // The memory belongs to one patient: once the stored patient differs, it reads as empty. Medication fields from an
 // earlier page load read as empty too.
-const readMemory = (module: EnrollmentModule): CheckoutMemory => {
+export const readMemory = (module: EnrollmentModule): CheckoutMemory => {
   try {
     const stored: CheckoutMemory = dataObject(
       JSON.parse(window.sessionStorage.getItem(memoryKey(module)) ?? '{}'),
@@ -184,14 +220,54 @@ const readMemory = (module: EnrollmentModule): CheckoutMemory => {
     const patient = memoryPatient(module);
     if (patient && stored.patient && stored.patient !== patient) return {};
     if (stored.load === pageLoad()) return stored;
-    const { pickedFor, preferredFor, notice, ...kept } = stored;
+    const { pickedFor, preferredFor, notice, planPicked, ...kept } = stored;
     return kept;
   } catch {
     return {};
   }
 };
 
-const clearMemory = (module: EnrollmentModule) => {
+// The patient's own medication or dose pick, kept for the enrollment across page loads, so the recommendation never
+// replaces it. It belongs to one patient, like the checkout memory.
+export const medicationPickKey = (module: EnrollmentModule): string =>
+  `uniloop-medication-picked:${module?.slug ?? dataObject(module?.plan).id ?? ''}`;
+
+export const medicationPicked = (module: EnrollmentModule): boolean => {
+  try {
+    const stored = window.localStorage.getItem(medicationPickKey(module));
+    const patient = memoryPatient(module);
+    return (
+      Boolean(stored) && (!patient || stored === '*' || stored === patient)
+    );
+  } catch {
+    return false;
+  }
+};
+
+export const markMedicationPicked = (module: EnrollmentModule) => {
+  try {
+    window.localStorage.setItem(
+      medicationPickKey(module),
+      memoryPatient(module) ?? '*',
+    );
+  } catch {
+    // Without storage the pick still holds until the page reloads.
+  }
+};
+
+// Brings a part of the checkout into view; with reduced motion it jumps there.
+export const bringIntoView = (
+  element: Element | null | undefined,
+  block: ScrollLogicalPosition = 'start',
+) =>
+  element?.scrollIntoView({
+    behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      ? 'auto'
+      : 'smooth',
+    block,
+  });
+
+export const clearMemory = (module: EnrollmentModule) => {
   try {
     window.sessionStorage.removeItem(memoryKey(module));
   } catch {
@@ -200,7 +276,7 @@ const clearMemory = (module: EnrollmentModule) => {
 };
 
 // Releases a prepaid checkout and drops it from the draft, so no later page brings back a cancelled checkout.
-const releaseCheckout = (module: EnrollmentModule, held: BillingPurchase) => {
+export const releaseCheckout = (module: EnrollmentModule, held: BillingPurchase) => {
   const draft = module.getCheckoutData?.();
   if (draft?.billingCheckoutUuid === held.checkout_uuid)
     module.setCheckoutData?.({
@@ -216,7 +292,7 @@ const releaseCheckout = (module: EnrollmentModule, held: BillingPurchase) => {
     ).catch(() => {});
 };
 
-const writeMemory = (module: EnrollmentModule, next: CheckoutMemory) => {
+export const writeMemory = (module: EnrollmentModule, next: CheckoutMemory) => {
   try {
     window.sessionStorage.setItem(
       memoryKey(module),
@@ -238,6 +314,8 @@ export const CheckoutRenderer = forwardRef<
 >((props, ref) => {
   const { block, value, onChange, error, disabled, theme: themeProp } = props;
   const step = props.step ?? 'single';
+  // The Your plan and Payment blocks take the basic look from their `look` setting, for a Bask-style multi-page flow.
+  const basic = props.look === 'basic' || block?.look === 'basic';
   const survey = useSurveyForm();
   // Stripe's success callback can run a render-old closure; page moves read the form as it is now.
   const surveyRef = useRef(survey);
@@ -261,7 +339,13 @@ export const CheckoutRenderer = forwardRef<
     hasText,
   );
   const showImages = block.showDrugImages ?? true;
+  const optionPriceDisplay: string = block.optionPriceDisplay ?? 'off';
   const showDoseOptions = block.showTitrationOptions ?? true;
+  const counterpartOptionsOnly = block.counterpartOptionsOnly ?? false;
+  const upsellLook: UpsellLook =
+    block.upsellModal === 'popup' || block.upsellModal === 'slideup'
+      ? block.upsellModal
+      : 'off';
   const fieldName = block.fieldName || CHECKOUT_FIELD_NAME;
   const stepMode = step !== 'single';
   // The pages before Payment hold no order of their own: they read it from Payment's field and never quote.
@@ -332,7 +416,60 @@ export const CheckoutRenderer = forwardRef<
   }, []);
 
   const [summaryOpen, setSummaryOpen] = useState(false);
-  const [discountOpen, setDiscountOpen] = useState(false);
+  // On phones the open summary closes on a tap anywhere outside it: the page's gutters, header and everything below.
+  // The backdrop only covers this block. composedPath sees through the form's isolated root.
+  const summaryRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!summaryOpen) return;
+    const close = (event: PointerEvent) => {
+      const summary = summaryRef.current;
+      if (summary && !event.composedPath().includes(summary)) setSummaryOpen(false);
+    };
+    document.addEventListener('pointerdown', close, true);
+    return () => document.removeEventListener('pointerdown', close, true);
+  }, [summaryOpen]);
+  const [discountOpen, setDiscountOpen] = useState(basic && !beforePayment);
+  const [hoveredAddOn, setHoveredAddOn] = useState<string | null>(null);
+  // The add-on the upsell offer is showing, while it is open.
+  const [upsellDrugId, setUpsellDrugId] = useState<string | null>(null);
+  // The pages of a multi-page checkout share the plan pick through the checkout memory.
+  const [planPicked, setPlanPicked] = useState(() =>
+    Boolean(module && readMemory(module).planPicked),
+  );
+  // The in-page Complete My Order is on screen, so the floating one hides.
+  const [completeInView, setCompleteInView] = useState(true);
+  const [completeNode, setCompleteNode] = useState<HTMLDivElement | null>(
+    null,
+  );
+  // Single-page and payment pages end with Complete My Order; the basic look is a payment page. Your plan and Shipping
+  // float their Continue button the same way.
+  const continuing = step === 'selection' || step === 'shipping';
+  const floating =
+    (step === 'single' || step === 'payment' || continuing) &&
+    block.floatingCompleteButton !== false;
+  // The single page floats it on phones and tablets only; on a wide screen its in-page Checkout button stays.
+  const floats = floating && !(step === 'single' && wide);
+  const [barBox, setBarBox] = useState<{ left: number; width: number } | null>(
+    null,
+  );
+  useEffect(() => {
+    if (!floating || !completeNode || typeof IntersectionObserver === 'undefined')
+      return;
+    const place = () => {
+      const box = completeNode.getBoundingClientRect();
+      setBarBox({ left: box.left, width: box.width });
+    };
+    const observer = new IntersectionObserver(([entry]) => {
+      setCompleteInView(entry.isIntersecting);
+      place();
+    });
+    observer.observe(completeNode);
+    window.addEventListener('resize', place);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', place);
+    };
+  }, [floating, completeNode]);
   const [openDrawer, setOpenDrawer] = useState<string | null>(null);
   const [couponInput, setCouponInput] = useState('');
   const [couponError, setCouponError] = useState('');
@@ -342,6 +479,22 @@ export const CheckoutRenderer = forwardRef<
   const [pending, setPending] = useState(false);
   const [submitStalled, setSubmitStalled] = useState(false);
   const [orderSubmitted, setOrderSubmitted] = useState(false);
+  // The last card error from Stripe; the next-step hint shows only while that error is the one on screen.
+  const [cardError, setCardError] = useState('');
+  // The platform's card form shows its own box for a declined card. When that box already carries the card error,
+  // repeating it under the form is noise, so the banner below the card form is left out.
+  const [cardErrorShownAbove, setCardErrorShownAbove] = useState(false);
+  const barShown = floats && !completeInView && !orderSubmitted;
+  // Intercom's chat bubble sits in the bottom-right corner, over the bar's button, so it moves above the bar while the
+  // bar shows. Intercom's own vertical_padding reaches only its full messenger, not the launcher drawn first.
+  useEffect(() => {
+    if (!barShown) return;
+    const style = document.createElement('style');
+    style.textContent =
+      '.intercom-lightweight-app-launcher, .intercom-launcher-frame { bottom: calc(96px + env(safe-area-inset-bottom, 0px)) !important; }';
+    document.head.appendChild(style);
+    return () => style.remove();
+  }, [barShown]);
   const busy = useRef(false);
   const pendingPayment = useRef(false);
   // Complete My Order asked to finish the order once the card is confirmed. Kept apart from pendingPayment: with a saved
@@ -349,6 +502,28 @@ export const CheckoutRenderer = forwardRef<
   const continueAfterPayment = useRef(false);
   const formRef = useRef<HTMLFormElement | null>(null);
   const checkoutRef = useRef<HTMLElement | null>(null);
+  const paymentRef = useRef<HTMLDivElement | null>(null);
+  // Look for the card error in the card form once it has rendered its own box. Once found it stays found for that
+  // error, so the banner doesn't come back with a stale message when the patient opens a new card.
+  useEffect(() => {
+    setCardErrorShownAbove(false);
+    if (!cardError) return;
+    const key = cardError.replace(/\s+/g, ' ').trim().slice(0, 40).toLowerCase();
+    const check = () => {
+      const text = (paymentRef.current?.innerText ?? '').replace(/\s+/g, ' ').toLowerCase();
+      if (key && text.includes(key)) setCardErrorShownAbove(true);
+    };
+    check();
+    const timer = window.setTimeout(check, 300);
+    return () => window.clearTimeout(timer);
+  }, [cardError]);
+  const shippingRef = useRef<HTMLDivElement | null>(null);
+  const planRef = useRef<HTMLDivElement | null>(null);
+  const addOnRef = useRef<HTMLDivElement | null>(null);
+  const continueRef = useRef<HTMLDivElement | null>(null);
+  // The card holds Complete My Order back only once the payment form reports it through onCompleteChange; a host
+  // payment form without that callback never reports, and the card form itself says what is missing on submit.
+  const [cardIncomplete, setCardIncomplete] = useState(false);
   const valueRef = useRef<unknown>(value);
   valueRef.current = value;
   const mountedRef = useRef(true);
@@ -406,12 +581,24 @@ export const CheckoutRenderer = forwardRef<
   // paid, nothing on them may change the price or the medication either.
   const paymentFieldName = useMemo(() => {
     if (!beforePayment) return CHECKOUT_FIELD_NAME;
-    const payment = findBlock(survey.surveyData?.rootNode, 'checkoutPayment');
+    const root = survey.surveyData?.rootNode;
+    const payment =
+      findBlock(root, 'checkoutPayment') ?? findBlock(root, 'basicCheckout');
     return payment ? payment.fieldName || CHECKOUT_FIELD_NAME : CHECKOUT_FIELD_NAME;
   }, [beforePayment, survey.surveyData?.rootNode]);
   const hasSelectionPage = useMemo(
     () => Boolean(findBlock(survey.surveyData?.rootNode, 'checkoutSelection')),
     [survey.surveyData?.rootNode],
+  );
+  // On a multi-page checkout the next button sits right under the add-ons, so the skip link only shows on one page.
+  const onePage = useMemo(
+    () =>
+      step !== 'selection' &&
+      step !== 'shipping' &&
+      !hasSelectionPage &&
+      !findBlock(survey.surveyData?.rootNode, 'checkoutShipping') &&
+      !findBlock(survey.surveyData?.rootNode, 'checkoutShippingWithSearch'),
+    [step, hasSelectionPage, survey.surveyData?.rootNode],
   );
   // In the three-page checkout the choices sit on their own page, so Payment leaves them out.
   const choicesShown =
@@ -453,16 +640,23 @@ export const CheckoutRenderer = forwardRef<
     if (!module || selectionLocked || unchanged || paymentInFlight.current)
       return;
     manualChanges.current += 1;
+    if (pick) {
+      markMedicationPicked(module);
+      setPreferred({ status: 'idle', drugs: '' });
+    }
     if (stepMode && choicesShown && pick)
       writeMemory(module, { pickedFor: answersKeyRef.current });
     // Payment reads its prepaid code back from memory, and that code was for the old selection.
+    const keptCode = beforePayment ? checkoutPricing(module).couponCode : '';
     if (beforePayment) writeMemory(module, { coupon: '' });
     write();
     invalidateCoupon(module);
     setPrepaidCoupon('');
     setActionError('');
     refresh();
+    if (keptCode) setRecheckCode(keptCode);
   };
+  const [recheckCode, setRecheckCode] = useState('');
 
   // Quote the selected prepaid plan for the current medications and coupon, releasing the previous checkout first.
   const quoteVariantId: string | null = quoteSelection?.variantId ?? null;
@@ -658,7 +852,8 @@ export const CheckoutRenderer = forwardRef<
       disabled ||
       paymentComplete ||
       preferredKey === '[]' ||
-      typeof utils.resolvePreferredDrugs !== 'function'
+      typeof utils.resolvePreferredDrugs !== 'function' ||
+      medicationPicked(module)
     )
       return;
     if (stepMode) {
@@ -677,7 +872,8 @@ export const CheckoutRenderer = forwardRef<
         const resolution = await utils.resolvePreferredDrugs();
         if (cancelled) return;
         const applied: any[] =
-          manualChanges.current === changesAtStart
+          manualChanges.current === changesAtStart &&
+          !medicationPicked(module)
             ? (utils.applyPreferredDrugResolution() ?? [])
             : [];
         const drugs = [
@@ -800,6 +996,23 @@ export const CheckoutRenderer = forwardRef<
       changed = true;
     }
     for (const group of module.getDrugGroups?.() ?? []) {
+      // A required "pick any" group (Wolverine Stack: BPC-157 + TB-500) orders all its drugs, even when the enrollment
+      // has already picked one of them for it.
+      if (
+        group.is_required &&
+        group.selection_type === 'multi' &&
+        group.drugs?.length
+      ) {
+        const picked: any[] = module.getDrugGroupSelection(group.id) ?? [];
+        if (group.drugs.some((drug: any) => !picked.includes(drug.id))) {
+          module.setDrugGroupSelection(
+            group.id,
+            group.drugs.map((drug: any) => drug.id),
+          );
+          changed = true;
+        }
+        continue;
+      }
       if (
         !group.is_required ||
         !group.drugs?.length ||
@@ -912,11 +1125,124 @@ export const CheckoutRenderer = forwardRef<
   );
   const typedAddress = useRef(false);
 
+  // Address suggestions are served by the EMR utility; the merchant's Maps key stays server-side.
+  const [addressSearchQuery, setAddressSearchQuery] = useState('');
+  const [addressSuggestions, setAddressSuggestions] = useState<any[]>([]);
+  const [addressSearchLoading, setAddressSearchLoading] = useState(false);
+  const addressSearchUnsupported = useRef(false);
+
+  // Search only the street field. On each edit, immediately invalidate older results.
+  const [addressSearchFocused, setAddressSearchFocused] = useState(false);
+  const addressSearchRequestRef = useRef(0);
+  const addressSearchControllerRef = useRef<AbortController | null>(null);
+  const addressUtilsRef = useRef(utils);
+  addressUtilsRef.current = utils;
+  const addressSearchAvailable = typeof utils?.searchAddresses === 'function';
+
+  const cancelAddressSearch = () => {
+    addressSearchRequestRef.current += 1;
+    addressSearchControllerRef.current?.abort();
+    addressSearchControllerRef.current = null;
+    setAddressSearchLoading(false);
+  };
+
+  useEffect(() => {
+    const query = addressSearchQuery.trim().slice(0, 200);
+    const requestId = ++addressSearchRequestRef.current;
+    const controller = new AbortController();
+    addressSearchControllerRef.current?.abort();
+    addressSearchControllerRef.current = controller;
+
+    if (
+      !addressSearchFocused ||
+      locked ||
+      !addressSearchAvailable ||
+      addressSearchUnsupported.current ||
+      query.length < 3
+    ) {
+      setAddressSuggestions([]);
+      setAddressSearchLoading(false);
+      return () => controller.abort();
+    }
+
+    const timer = window.setTimeout(async () => {
+      if (controller.signal.aborted) return;
+      const service = addressUtilsRef.current;
+      if (typeof service?.searchAddresses !== 'function') return;
+
+      setAddressSearchLoading(true);
+      try {
+        // Keep the method attached to its owning utility object.
+        const result: { supported: boolean; addresses: any[] } =
+          await service.searchAddresses(query, {
+            country: 'US',
+            limit: 10,
+            signal: controller.signal,
+          });
+
+        if (
+          controller.signal.aborted ||
+          requestId !== addressSearchRequestRef.current
+        ) return;
+
+        if (!result.supported) {
+          // No Google Maps key configured for the merchant.
+          addressSearchUnsupported.current = true;
+          setAddressSuggestions([]);
+          return;
+        }
+        setAddressSuggestions(Array.isArray(result.addresses) ? result.addresses : []);
+      } catch (error: any) {
+        if (
+          controller.signal.aborted ||
+          requestId !== addressSearchRequestRef.current
+        ) return;
+        if (error?.name !== 'AbortError') {
+          console.error('Address search failed:', error);
+          setAddressSuggestions([]);
+        }
+      } finally {
+        if (
+          !controller.signal.aborted &&
+          requestId === addressSearchRequestRef.current
+        ) {
+          setAddressSearchLoading(false);
+          addressSearchControllerRef.current = null;
+        }
+      }
+    }, 300);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [addressSearchQuery, addressSearchFocused, locked, addressSearchAvailable]);
+
+  const chooseAddressSuggestion = (suggestion: any) => {
+    if (!module || locked) return;
+    typedAddress.current = true;
+    syncPatientInfo();
+    const draft = toAddressDraft(suggestion);
+    setAddress(draft);
+    setSelectedAddressId(null);
+    cancelAddressSearch();
+    setAddressSearchFocused(false);
+    setAddressSearchQuery('');
+    setAddressSuggestions([]);
+    // The structured suggestion is directly compatible with the checkout setter.
+    module.setCheckoutAddress(suggestion, false);
+    refresh();
+  };
+
   const chooseSavedAddress = useCallback(
     (saved: any) => {
       if (!module) return;
       syncPatientInfo();
       setAddress(toAddressDraft(saved));
+      cancelAddressSearch();
+      setAddressSearchFocused(false);
+      setAddressSearchQuery('');
+      setAddressSuggestions([]);
       setSelectedAddressId(String(saved.id));
       module.setCheckoutAddress({ ...saved }, true, String(saved.id));
       refresh();
@@ -960,7 +1286,19 @@ export const CheckoutRenderer = forwardRef<
     typedAddress.current = true;
     syncPatientInfo();
     const draft = { ...address, [field]: next };
+    // A full ZIP fills an empty State.
+    if (field === 'zip' && next.length === 5 && !draft.state) {
+      const states = zipStates(next);
+      if (states.length === 1) draft.state = states[0];
+    }
+    // An edit answers the last Continue message (such as a ZIP in another state); Continue checks again.
+    setActionError('');
     setAddress(draft);
+    if (field === 'line1') {
+      cancelAddressSearch();
+      setAddressSearchQuery(next);
+      setAddressSuggestions([]);
+    }
     setSelectedAddressId(null);
     // An edited address is a new address: never send the saved address id with it.
     module.setCheckoutAddress(
@@ -975,6 +1313,10 @@ export const CheckoutRenderer = forwardRef<
     typedAddress.current = true;
     const draft = toAddressDraft(null);
     setAddress(draft);
+    cancelAddressSearch();
+    setAddressSearchFocused(false);
+    setAddressSearchQuery('');
+    setAddressSuggestions([]);
     setSelectedAddressId(null);
     module.setCheckoutAddress(draft, false);
     refresh();
@@ -1056,7 +1398,7 @@ export const CheckoutRenderer = forwardRef<
         ? module.validateAddressStateForEmrPlan(shipping)
         : { valid: false };
       if (!eligibility?.valid)
-        throw new Error(eligibility?.error || copy.ineligibleStateMessage);
+        throw new Error(ineligibleStateText(module, copy, shipping));
       // Core submit skips validateValue, so re-check the payment against the current selection right before sending.
       if (!isPaymentComplete(result, module, purchaseRef.current))
         throw new Error(copy.selectionChangedMessage);
@@ -1085,17 +1427,33 @@ export const CheckoutRenderer = forwardRef<
       if (!submitted) {
         if (mountedRef.current) setPending(false);
       } else {
-        // The host leaves the page after a successful enrollment. Keep the button busy while it does, then offer
-        // a retry only when the module has no record of the enrollment.
-        window.setTimeout(() => {
+        // The host leaves the page after a successful enrollment, and the module records it once the order call
+        // returns. Keep the button busy until either happens; after 20 s say the order is being confirmed.
+        const started = Date.now();
+        const check = () => {
           if (!mountedRef.current) return;
-          setPending(false);
-          if (enrollmentRecorded()) setOrderSubmitted(true);
-          else setSubmitStalled(true);
-        }, 2000);
+          if (enrollmentRecorded()) {
+            setPending(false);
+            setOrderSubmitted(true);
+          } else if (Date.now() - started >= 20000) {
+            setPending(false);
+            setSubmitStalled(true);
+          } else window.setTimeout(check, 250);
+        };
+        window.setTimeout(check, 250);
       }
     }
   };
+
+  // After a successful order the platform opens the Thank You page and the patient's account. If it hasn't within
+  // 5 s, open the patient portal's login so the patient isn't left on the checkout.
+  useEffect(() => {
+    if (!orderSubmitted || !hasText(copy.portalLinkUrl)) return;
+    const timer = window.setTimeout(() => {
+      if (mountedRef.current) window.location.assign(copy.portalLinkUrl);
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [orderSubmitted, copy.portalLinkUrl]);
 
   const completeOrder = () => {
     if (!module || locked || busy.current || orderSubmitted) return;
@@ -1126,17 +1484,18 @@ export const CheckoutRenderer = forwardRef<
     form.requestSubmit();
   };
 
-  const applyCoupon = async () => {
+  const applyCoupon = async (codeToCheck?: string) => {
     if (!module || selectionLocked) return;
-    const code = couponInput.trim();
+    const code = (codeToCheck ?? couponInput).trim();
     if (!code) return;
     const email = patientContact(module).email.trim();
     if (!authToken || !email) {
       setCouponError(copy.couponEmailRequiredText);
       return;
     }
-    // A prepaid coupon is priced by the server quote, which runs again with the code.
-    if (billingOptionId != null) {
+    // A prepaid coupon is priced by the server quote, which runs again with the code. The pages before Payment have
+    // no quote, so they check the code on the server and leave it in memory for Payment's quote.
+    if (billingOptionId != null && !beforePayment) {
       setPrepaidCoupon(code.toUpperCase());
       setCouponInput('');
       setCouponError('');
@@ -1173,9 +1532,15 @@ export const CheckoutRenderer = forwardRef<
           .flat()
           .join(' ');
         throw new Error(
-          result.error || result.message || details || copy.couponInvalidText,
+          copy.couponInvalidText,
         );
       }
+      if (beforePayment)
+        writeMemory(module, {
+          coupon: String(
+            dataObject(module.getCheckoutCouponData?.()).couponCode || code,
+          ).toUpperCase(),
+        });
       setCouponInput('');
     } catch (caught) {
       setCouponError(
@@ -1183,6 +1548,11 @@ export const CheckoutRenderer = forwardRef<
           ? caught.message
           : copy.couponInvalidText,
       );
+      // A code dropped by a selection change comes back in the field with the reason.
+      if (codeToCheck) {
+        setCouponInput(code);
+        setDiscountOpen(true);
+      }
     } finally {
       couponBusyRef.current = false;
       setCouponBusy(false);
@@ -1190,8 +1560,15 @@ export const CheckoutRenderer = forwardRef<
     }
   };
 
+  useEffect(() => {
+    if (!recheckCode || selectionLocked) return;
+    setRecheckCode('');
+    void applyCoupon(recheckCode);
+  }, [recheckCode, selectionLocked]);
+
   const removeCoupon = () => {
     if (!module || selectionLocked) return;
+    if (beforePayment) writeMemory(module, { coupon: '' });
     setPrepaidCoupon('');
     module.setCheckoutCouponData?.(null);
     setCouponError('');
@@ -1209,6 +1586,31 @@ export const CheckoutRenderer = forwardRef<
     );
   }
 
+  // Complete My Order looks unavailable until the details, the address and the card are in. A tap still works: it
+  // brings the first missing part into view (the shipping details, then the card), and the message under the button
+  // says what is missing.
+  const shippingProblem = shippingError(module, copy);
+  const missingShipping =
+    shippingProblem !== null &&
+    shippingProblem !== copy.verificationRequiredMessage;
+  const orderReady =
+    paymentComplete || (!checkoutError(module, copy, prepaid) && !cardIncomplete);
+  const nudgeThenComplete = (fromBar: boolean) => {
+    if (planMissing) {
+      setActionError(copy.planRequiredMessage);
+      bringIntoView(planRef.current);
+      return;
+    }
+    const target =
+      missingShipping && shippingRef.current
+        ? shippingRef.current
+        : fromBar || !orderReady
+          ? paymentRef.current
+          : null;
+    target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    completeOrder();
+  };
+
   // Module reads happen on every render: the module mutates internally and refresh() re-renders.
   const plan = dataObject(module.plan);
   const options = planChoices(module, copy, purchase);
@@ -1219,7 +1621,96 @@ export const CheckoutRenderer = forwardRef<
   const selectedKey = choiceKey(selectedVariantId ?? '', billingOptionId);
   const selectedOption =
     options.find((option) => option.key === selectedKey) ?? null;
+  // A finished payment counts as a pick. Until a pick, Complete My Order and Continue send the patient to the plans.
+  // The recommended plan starts out chosen: until the patient picks another, it shows as selected and Continue is ready.
+  // A plan with packs counts as recommended when any of its packs is: the platform may start on another pack of it.
+  const planChosen =
+    planPicked ||
+    paymentComplete ||
+    Boolean(selectedOption?.recommended) ||
+    options.some(
+      (option) => option.recommended && option.group === selectedOption?.group,
+    );
+  const planMissing = choicesShown && options.length > 0 && !planChosen;
+  // Where the patient goes once the add-ons are settled: Shipping on the one-page checkout, Continue on Your plan,
+  // the card on a payment page.
+  const nextStepTarget = () =>
+    step === 'selection'
+      ? continueRef.current
+      : step === 'single'
+        ? shippingRef.current
+        : paymentRef.current;
+  // After the render, so the add-ons the new plan shows are in place.
+  const moveOnFromPlan = () =>
+    window.requestAnimationFrame(() =>
+      addOnRef.current
+        ? bringIntoView(addOnRef.current)
+        : bringIntoView(
+            nextStepTarget(),
+            step === 'selection' ? 'center' : 'start',
+          ),
+    );
+  // Opens the upsell offer once per visit, for the first add-on not yet added; false when there's nothing to offer.
+  const openUpsell = () => {
+    const offered =
+      upsellLook !== 'off' && !selectionLocked && !readMemory(module).upsellShown
+        ? optionalDrugs.find((drug) => !module.isOptionalDrugSelected(drug.id))
+        : null;
+    if (!offered) return false;
+    writeMemory(module, { upsellShown: true });
+    setUpsellDrugId(offered.id);
+    return true;
+  };
+  // On Shipping the offer opens from Continue to payment, so settling it goes on to Payment.
+  const offerOnContinue = step === 'shipping';
+  const pickPlan = () => {
+    setPlanPicked(true);
+    writeMemory(module, { planPicked: true });
+    // The first pick of the visit opens the upsell offer instead.
+    if (!offerOnContinue && openUpsell()) return;
+    moveOnFromPlan();
+  };
+  const closeUpsell = () => {
+    setUpsellDrugId(null);
+    if (offerOnContinue) survey.goToNextBlock();
+    else moveOnFromPlan();
+  };
+  const addUpsell = () => {
+    const drugId = upsellDrugId;
+    setUpsellDrugId(null);
+    if (drugId && !module.isOptionalDrugSelected(drugId))
+      update(() => module.toggleOptionalDrug(drugId));
+    if (offerOnContinue) {
+      survey.goToNextBlock();
+      return;
+    }
+    // The add-on is settled, so the patient goes on to the next step.
+    window.requestAnimationFrame(() =>
+      bringIntoView(
+        nextStepTarget(),
+        step === 'selection' ? 'center' : 'start',
+      ),
+    );
+  };
   const maxSavings = Math.max(0, ...options.map((option) => option.savings));
+  // One entry per plan; a plan in several pack sizes lists its packs once it's picked.
+  const groups = planGroups(options);
+  const selectedGroup =
+    groups.find((group) => group.choices.some((choice) => choice.key === selectedKey)) ?? null;
+  const choosePlan = (option: PlanChoice) => {
+    update(() => {
+      module.setSelectedEmrVariantId(option.variantId);
+      if (prepaidEnabled)
+        module.setSelectedEmrBillingOptionId(option.billingOptionId);
+    }, option.key === selectedKey);
+    setActionError('');
+  };
+  // Picking a plan keeps the pack the patient already has in it, else takes the plan's default pack, else its first.
+  const groupChoice = (group: PlanGroup): PlanChoice =>
+    group.choices.find((choice) => choice.key === selectedKey) ??
+    group.choices.find((choice) => choice.packDefault) ??
+    group.choices.find((choice) => choice.recommended) ??
+    group.choices[0];
   const isPrepaid = billingOptionId != null;
   const quote = isPrepaid ? (purchase?.quote ?? null) : null;
   // Payment for a prepaid plan waits for a live quote. The disclaimer under Complete My Order is the agreement to its
@@ -1281,9 +1772,21 @@ export const CheckoutRenderer = forwardRef<
   const medications: MedicationItem[] = [
     ...(module.getDrugGroups?.() ?? [])
       .filter((group: any) => group.drugs?.length)
-      .map((group: any) => {
+      .flatMap((group: any) => {
         const selectedIds: number[] =
           module.getDrugGroupSelection(group.id) ?? [];
+        // A "pick any" group lists each drug on its own, with nothing to swap.
+        if (group.selection_type === 'multi')
+          return group.drugs.map((drug: any) => ({
+            key: `group-${group.id}-${drug.id}`,
+            group,
+            multi: true,
+            drug,
+            phaseId: selectedIds.includes(drug.id)
+              ? module.getGroupDrugPhase(group.id, drug.id)
+              : null,
+            selected: selectedIds.includes(drug.id),
+          }));
         const selected = group.drugs.find((drug: any) =>
           selectedIds.includes(drug.id),
         );
@@ -1330,8 +1833,8 @@ export const CheckoutRenderer = forwardRef<
     : { valid: true };
   const Payment = module.StripePaymentForm;
   const hasCouponSupport = typeof module.applyCoupon === 'function';
-  const dueNowAmount =
-    checkout?.chargeMode === 'save_and_authorize' ? checkout.displayAmount : 0;
+  // Nothing is charged until a provider prescribes, so Due now is always $0, even when a hold is placed.
+  const dueNowAmount = 0;
 
   const preferredMessage = {
     idle: '',
@@ -1377,15 +1880,16 @@ export const CheckoutRenderer = forwardRef<
             placeholder={copy.discountPlaceholder}
             aria-label={copy.discountPlaceholder}
             disabled={selectionLocked}
-            autoFocus
+            // The basic look opens the field with the page, where focusing it would jump there and raise the keyboard.
+            autoFocus={!basic}
             className={inputClass}
           />
           <button
             type="button"
             onClick={() => void applyCoupon()}
             disabled={selectionLocked || !couponInput.trim()}
-            className="h-12 shrink-0 rounded-full bg-white px-6 text-base font-medium text-gray-900 disabled:cursor-not-allowed disabled:opacity-60"
-            style={softShadow('0 2px 8px', 0.08)}
+            className="h-12 shrink-0 rounded-full border bg-white px-6 text-base font-medium text-gray-900 disabled:cursor-not-allowed disabled:opacity-60"
+            style={{ borderColor: 'var(--color-gray-300)' }}
           >
             {couponBusy ? (
               <Loader2
@@ -1432,7 +1936,25 @@ export const CheckoutRenderer = forwardRef<
     !paymentComplete &&
     (preferred.status === 'idle' || preferred.status === 'loading') &&
     pageMemory.preferredFor !== answersKey &&
-    pageMemory.pickedFor !== answersKey;
+    pageMemory.pickedFor !== answersKey &&
+    // After the patient's own pick no lookup runs (see the effect above), so nothing would end the wait. Their pick
+    // stands, across Back and reloads.
+    !medicationPicked(module);
+
+  const totalBand = (
+    <div
+      className="flex items-center justify-between gap-3 rounded-2xl px-4 py-4"
+      style={{ backgroundImage: brand.tint }}
+    >
+      <GradientText brand={brand} className="text-xl">
+        {copy.totalIfPrescribedLabel}
+      </GradientText>
+      {/* No plan is picked until the patient picks one, so the total reads $0 until then. */}
+      <GradientText brand={brand} className="text-xl">
+        {formatMoney(planMissing ? 0 : pricing.total, true)}
+      </GradientText>
+    </div>
+  );
 
   const orderSummary = summaryPending ? (
     <p
@@ -1444,7 +1966,7 @@ export const CheckoutRenderer = forwardRef<
     </p>
   ) : (
     <div className="space-y-4">
-      {beforePayment ? null : discountField}
+      {discountField}
 
       {/* The medication row runs straight into the line items, without a divider. */}
       <div className="border-t border-gray-200">
@@ -1473,7 +1995,7 @@ export const CheckoutRenderer = forwardRef<
                   {summaryChips.map((chip) => (
                     <span
                       key={chip}
-                      className="rounded-full border bg-white px-2.5 py-1 text-xs leading-[14px] tracking-[-0.02em] text-gray-900"
+                      className="rounded-md border bg-white px-2.5 py-1 text-xs leading-[14px] tracking-[-0.02em] text-gray-900"
                       style={{ borderColor: 'var(--color-gray-300)' }}
                     >
                       {chip}
@@ -1506,19 +2028,14 @@ export const CheckoutRenderer = forwardRef<
                 ) : null}
               </span>
               {selectedOption?.billingLabel ? (
-                <span className="block text-sm text-gray-600">
+                <span className="block text-base text-gray-600">
                   {selectedOption.billingLabel}
                 </span>
               ) : null}
             </dt>
             <dd className="shrink-0 text-base leading-5 text-gray-900">
-              {/* A prepaid quote prices the whole order, add-ons included, so it is not split per line. */}
-              {formatMoney(
-                isPrepaid
-                  ? pricing.subtotal
-                  : Math.max(0, pricing.subtotal - optionalTotal),
-                true,
-              )}
+              {/* The subtotal, a prepaid quote's included, counts the add-ons, which have their own lines below. */}
+              {formatMoney(Math.max(0, pricing.subtotal - optionalTotal), true)}
             </dd>
           </div>
           {selectedOptional.map((drug) => (
@@ -1542,16 +2059,14 @@ export const CheckoutRenderer = forwardRef<
                   <span className="block text-base leading-5 text-gray-900">
                     {drug.drug_name}
                   </span>
-                  <span className="block text-sm text-gray-600">
+                  <span className="block text-base text-gray-600">
                     {copy.summaryAddOnLabel}
                   </span>
                 </span>
               </dt>
-              {isPrepaid ? null : (
-                <dd className="shrink-0 text-base leading-5 text-gray-900">
-                  {formatMoney(module.getDrugPrice(drug) * bundleSize, true)}
-                </dd>
-              )}
+              <dd className="shrink-0 text-base leading-5 text-gray-900">
+                {formatMoney(module.getDrugPrice(drug) * bundleSize, true)}
+              </dd>
             </div>
           ))}
           {pricing.couponCode ? (
@@ -1565,7 +2080,6 @@ export const CheckoutRenderer = forwardRef<
                 <button
                   type="button"
                   onClick={removeCoupon}
-                  hidden={beforePayment}
                   disabled={selectionLocked}
                   className="inline-flex items-center gap-1 text-base text-gray-600 underline underline-offset-4 disabled:opacity-50"
                 >
@@ -1595,9 +2109,7 @@ export const CheckoutRenderer = forwardRef<
           ) : null}
           <div className={summaryRowClass}>
             <dt className="text-base leading-5 font-bold" style={secondaryTone}>
-              {checkout?.chargeMode === 'save_and_authorize'
-                ? copy.authorizationHoldLabel
-                : copy.dueNowLabel}
+              {copy.dueNowLabel}
             </dt>
             <dd className="shrink-0 text-base leading-5 font-bold text-gray-900">
               {formatMoney(dueNowAmount)}
@@ -1606,17 +2118,7 @@ export const CheckoutRenderer = forwardRef<
         </dl>
       </div>
 
-      <div
-        className="flex items-center justify-between gap-3 rounded-2xl px-4 py-4"
-        style={{ backgroundImage: brand.tint }}
-      >
-        <GradientText brand={brand} className="text-xl">
-          {copy.totalIfPrescribedLabel}
-        </GradientText>
-        <GradientText brand={brand} className="text-xl">
-          {formatMoney(pricing.total, true)}
-        </GradientText>
-      </div>
+      {totalBand}
     </div>
   );
 
@@ -1632,11 +2134,6 @@ export const CheckoutRenderer = forwardRef<
         <span className="truncate font-medium text-gray-900">
           {copy.summaryToggleLabel}
         </span>
-        {summaryPending ? null : (
-          <GradientText brand={brand} className="shrink-0">
-            {formatMoney(pricing.total, true)}
-          </GradientText>
-        )}
       </span>
       <ChevronDown
         className={cn(
@@ -1648,15 +2145,54 @@ export const CheckoutRenderer = forwardRef<
     </button>
   );
 
-  // The steps the shopper acts on are numbered: each medication card, then the plan, then the add-ons.
-  const planStep = medications.length + 1;
-  const medicationSection = medications.map((item, index) => {
+  // The steps the shopper acts on are numbered in every look: each medication card, then the plan, then the add-ons.
+  const titled = stepTitle;
+  // Drugs the patient doesn't choose (a "pick any" group or the plan's required drugs, as in a stack) share one card,
+  // listed one under another; a pick-one group keeps its own card.
+  const cardKey = (item: MedicationItem) =>
+    item.multi ? `group-${item.group?.id}` : item.group ? null : 'required';
+  const medicationCards: MedicationItem[][] = [];
+  medications.forEach((item) => {
+    const last = medicationCards[medicationCards.length - 1];
+    const key = cardKey(item);
+    if (key && last && cardKey(last[0]) === key) last.push(item);
+    else medicationCards.push([item]);
+  });
+  const planStep = medicationCards.length + 1;
+  // On the basic look the plan's benefits close step 1's card, so they read as part of the medication.
+  const stepBenefits =
+    benefits.length > 0 ? (
+      <div className="space-y-3 px-1 pt-4">
+        <h3 className="text-base leading-6 font-semibold text-gray-900">{benefitsTitle}</h3>
+        <ul className="space-y-2">
+          {benefits.map((benefit, index) => (
+            <li
+              key={`${benefit.title}-${index}`}
+              className="flex items-start gap-3 text-base leading-snug text-gray-900"
+            >
+              <Check
+                className="mt-0.5 size-5 shrink-0"
+                style={{ color: primary }}
+                aria-hidden="true"
+              />
+              <span>
+                <span className="font-semibold">{benefit.title}</span>
+                {benefit.description ? ` ${benefit.description}` : null}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    ) : null;
+  const medicationRow = (item: MedicationItem) => {
     const phase = getSelectedPhase(item.drug, item.phaseId);
     const phases = getActivePhases(item.drug);
     const drugDrawer = `${item.key}:drug`;
     const doseDrawer = `${item.key}:dose`;
     const canSwitchDrug = Boolean(
-      item.group && (item.group.drugs.length > 1 || !item.selected),
+      item.group &&
+      !item.multi &&
+      (item.group.drugs.length > 1 || !item.selected),
     );
     const canChangeDose = item.selected && showDoseOptions && phases.length > 0;
     // Drug names carry the starting dose, so the title follows the selected cycle to agree with the Dose row.
@@ -1669,23 +2205,28 @@ export const CheckoutRenderer = forwardRef<
     const closeDrawer = () => setOpenDrawer(null);
 
     return (
-      <div key={item.key} className={cardClass} style={cardStyle}>
-        <div className="space-y-4 rounded-2xl bg-gray-50 p-4">
-          <h3 className={cn(headingClass, stepTitleClass)}>
-            {stepTitle(index + 1, copy.medicationTitle)}
-          </h3>
-          <div className="flex items-start gap-3">
-            {/* Without a product photo the name takes the full width, so long drug names wrap less on phones. */}
-            {showImages && cardImage ? (
-              <MediaTile
-                imageUrl={cardImage}
-                label={cardTitle}
-                primary={primary}
-              />
-            ) : null}
-            <div className="min-w-0 flex-1 space-y-2">
-              <p className={medicationNameClass}>{cardTitle}</p>
+      <div key={item.key} className="space-y-4">
+          <div className="checkout-med-row">
+            <style>{MEDICATION_ROW_CSS}</style>
+            <div
+              className={cn(
+                'checkout-med-grid',
+                !(showImages && cardImage) && 'checkout-med-plain',
+              )}
+            >
+              {/* Without a product photo the name takes the full width, so long drug names wrap less on phones. */}
+              {showImages && cardImage ? (
+                <div className="checkout-med-photo">
+                  <MediaTile
+                    imageUrl={cardImage}
+                    label={cardTitle}
+                    primary={primary}
+                  />
+                </div>
+              ) : null}
+              <p className={cn(medicationNameClass, 'min-w-0')}>{cardTitle}</p>
               {item.selected ? (
+                <div className="checkout-med-details">
                 <DetailTable
                   rows={[
                     [
@@ -1694,7 +2235,7 @@ export const CheckoutRenderer = forwardRef<
                     ],
                     [
                       copy.medicationDoseLabel,
-                      String(phase?.strength ?? item.drug?.strength ?? ''),
+                      doseText(phase?.strength ?? item.drug?.strength, phase, item.drug),
                     ],
                     [
                       copy.medicationTakeLabel,
@@ -1702,6 +2243,7 @@ export const CheckoutRenderer = forwardRef<
                     ],
                   ]}
                 />
+                </div>
               ) : null}
             </div>
           </div>
@@ -1709,7 +2251,7 @@ export const CheckoutRenderer = forwardRef<
           {canSwitchDrug || canChangeDose ? (
             <div className="space-y-2">
               {hasText(copy.medicationOptionsLabel) ? (
-                <p className="text-center text-sm" style={secondaryTone}>
+                <p className="text-center text-base" style={secondaryTone}>
                   {copy.medicationOptionsLabel}
                 </p>
               ) : null}
@@ -1746,7 +2288,10 @@ export const CheckoutRenderer = forwardRef<
               <p className="text-base font-medium text-gray-900">
                 {copy.drugDrawerTitle}
               </p>
-              {item.group.drugs.map((drug: any) => {
+              {(counterpartOptionsOnly && item.selected
+                ? counterpartDrugs(item.group.drugs, item.drug)
+                : item.group.drugs
+              ).map((drug: any) => {
                 const addOn = customVariantPricing
                   ? getAddOnUnitPrice(drug, null) * bundleSize
                   : 0;
@@ -1770,7 +2315,14 @@ export const CheckoutRenderer = forwardRef<
                     detail={[capitalize(drug.dosage_form), drug.frequency]
                       .filter(hasText)
                       .join(' · ')}
-                    aside={addOn > 0 ? `+${formatMoney(addOn)}` : undefined}
+                    aside={optionPriceAside(
+                      optionPriceDisplay,
+                      addOn,
+                      customVariantPricing
+                        ? getAddOnUnitPrice(item.drug, null) * bundleSize
+                        : 0,
+                      item.selected && drug.id === item.drug.id,
+                    )}
                     imageUrl={getDrugImage(drug)}
                     showImage={showImages}
                     brand={brand}
@@ -1820,12 +2372,24 @@ export const CheckoutRenderer = forwardRef<
                         : copy.standardDoseLabel
                     }
                     detail={[
-                      option?.strength ?? (option ? '' : item.drug.strength),
+                      option
+                        ? doseText(option.strength, option, item.drug)
+                        : doseText(item.drug.strength, null, item.drug),
                       option?.frequency ?? (option ? '' : item.drug.frequency),
                     ]
                       .filter(hasText)
                       .join(' · ')}
-                    aside={addOn > 0 ? `+${formatMoney(addOn)}` : undefined}
+                    aside={optionPriceAside(
+                      optionPriceDisplay,
+                      addOn,
+                      customVariantPricing
+                        ? Number(
+                            phases.find((p: any) => p.id === item.phaseId)
+                              ?.add_on_price ?? 0,
+                          ) * bundleSize
+                        : 0,
+                      item.phaseId === phaseId,
+                    )}
                     imageUrl={
                       option
                         ? getPhaseImage(option, item.drug)
@@ -1839,19 +2403,33 @@ export const CheckoutRenderer = forwardRef<
               })}
             </div>
           ) : null}
-        </div>
       </div>
     );
-  });
+  };
+  const medicationSection = medicationCards.map((items, index) => (
+    <div key={items[0].key} className={cardClass} style={cardStyle}>
+      <div className="space-y-4 rounded-2xl bg-gray-50 p-4">
+        <h3 className={stepHeadingClass}>
+          {titled(index + 1, copy.medicationTitle)}
+        </h3>
+        {items.map(medicationRow)}
+      </div>
+      {basic && index === 0 ? stepBenefits : null}
+    </div>
+  ));
 
   const planSection = (
-    <div className={cn(cardClass, 'space-y-4')} style={cardStyle}>
+    <div
+      ref={planRef}
+      className={cn(cardClass, 'space-y-4')}
+      style={{ ...cardStyle, scrollMarginTop: basic ? 24 : 144 }}
+    >
       <div className="space-y-1">
-        <h3 className={cn(headingClass, stepTitleClass)}>
-          {stepTitle(planStep, copy.planTitle)}
+        <h3 className={stepHeadingClass}>
+          {titled(planStep, copy.planTitle)}
         </h3>
         {hasText(copy.planSubtitle) ? (
-          <p className="text-base text-gray-600">{copy.planSubtitle}</p>
+          <p className="text-base" style={subtitleStyle}>{copy.planSubtitle}</p>
         ) : null}
       </div>
       {options.length === 0 ? (
@@ -1862,34 +2440,49 @@ export const CheckoutRenderer = forwardRef<
           role="radiogroup"
           aria-label={copy.planTitle}
         >
-          {options.map((option) => {
-            const selected = option.key === selectedKey;
+          {groups.map((group) => {
+            const option = group.hasPacks ? groupChoice(group) : group.choices[0];
+            const selected = planChosen && group.key === selectedGroup?.key;
+            // A plan with packs shows the saving of the pack in view and its cheapest price until it's picked.
+            const savings = group.hasPacks && !selected ? group.savings : option.savings;
+            const savingsLabel =
+              group.hasPacks && !selected
+                ? savings > 0
+                  ? fill(copy.savingsTemplate, { amount: formatMoney(savings) })
+                  : ''
+                : option.savingsLabel;
+            const priced = group.hasPacks ? group.starting : option;
             // Unselected savings bars are grey, darkest for the biggest saving.
-            const ratio = maxSavings > 0 ? option.savings / maxSavings : 0;
-            const showBar = option.savings > 0 || option.recommended;
+            const ratio = maxSavings > 0 ? savings / maxSavings : 0;
+            const showBar = savings > 0 || group.recommended;
+            // The recommended plan keeps the gradient until another plan is picked, to draw the eye to it. Once a plan
+            // is picked, every other plan grays out.
+            const highlighted = selected || (group.recommended && !planChosen);
+            // Only the step pages fade the plans not picked; the single page keeps them at full strength.
+            const dimmed = stepMode && planChosen && !selected;
             return (
               <button
-                key={option.key}
+                key={group.key}
                 type="button"
                 role="radio"
                 aria-checked={selected}
-                onClick={() =>
-                  update(() => {
-                    module.setSelectedEmrVariantId(option.variantId);
-                    if (prepaidEnabled)
-                      module.setSelectedEmrBillingOptionId(
-                        option.billingOptionId,
-                      );
-                  }, selected)
-                }
+                onClick={() => {
+                  choosePlan(option);
+                  // A plan with packs waits for its pack before moving on.
+                  if (group.hasPacks) {
+                    setPlanPicked(true);
+                    writeMemory(module, { planPicked: true });
+                  } else pickPlan();
+                }}
                 disabled={selectionLocked}
                 className={cn(
                   'block w-full overflow-hidden text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60',
-                  !selected && 'border bg-gray-50',
+                  !highlighted && 'border bg-gray-50',
                 )}
                 style={{
                   ...optionRadius,
-                  ...(selected
+                  ...(dimmed ? { opacity: 0.5 } : null),
+                  ...(highlighted
                     ? gradientBorder(brand, 'var(--color-gray-50)', brand.tint)
                     : { borderColor: 'var(--checkout-option-border)' }),
                 }}
@@ -1898,10 +2491,10 @@ export const CheckoutRenderer = forwardRef<
                   <span
                     className={cn(
                       'flex flex-wrap items-center justify-center gap-x-2 px-3 py-1.5 text-[13px] font-medium',
-                      selected ? 'text-white' : 'text-gray-900',
+                      highlighted ? 'text-white' : 'text-gray-900',
                     )}
                     style={
-                      selected
+                      highlighted
                         ? { backgroundImage: brand.gradient }
                         : {
                             backgroundColor: withAlpha(
@@ -1911,10 +2504,8 @@ export const CheckoutRenderer = forwardRef<
                           }
                     }
                   >
-                    {option.savingsLabel ? (
-                      <span>{option.savingsLabel}</span>
-                    ) : null}
-                    {option.recommended ? (
+                    {savingsLabel ? <span>{savingsLabel}</span> : null}
+                    {group.recommended ? (
                       <span className="inline-flex items-center gap-1">
                         <Check className="size-3.5" aria-hidden="true" />
                         {copy.recommendedLabel}
@@ -1926,21 +2517,37 @@ export const CheckoutRenderer = forwardRef<
                   <RadioMark selected={selected} brand={brand} />
                   <span className="min-w-0 flex-1">
                     <span className="block text-[17px] text-gray-900">
-                      {option.name}
+                      {group.hasPacks ? group.name : option.name}
                     </span>
-                    {option.billingLabel ? (
-                      <span className="block text-sm" style={secondaryTone}>
-                        {option.billingLabel}
+                    {option.doseLabel && !group.hasPacks ? (
+                      <span className="block text-base" style={secondaryTone}>
+                        {option.doseLabel}
                       </span>
                     ) : null}
                   </span>
                   <span className="shrink-0 text-2xl tracking-[-0.02em] text-gray-900">
-                    {formatMoney(option.displayPrice)}
+                    {group.hasPacks && hasText(copy.startingFromLabel) ? (
+                      <span
+                        className="mr-1.5 text-base"
+                        style={{ ...secondaryTone, letterSpacing: 'normal' }}
+                      >
+                        {copy.startingFromLabel}
+                      </span>
+                    ) : null}
+                    {basic && selected && !group.hasPacks && option.savings > 0 ? (
+                      <s
+                        className="mr-1.5 text-base text-gray-500"
+                        style={{ letterSpacing: 'normal' }}
+                      >
+                        {formatMoney(option.displayPrice + option.savings)}
+                      </s>
+                    ) : null}
+                    {formatMoney(priced.displayPrice)}
                     <span
                       className="text-base"
                       style={{ letterSpacing: 'normal' }}
                     >
-                      {option.suffix}
+                      {priced.suffix}
                     </span>
                   </span>
                 </span>
@@ -1949,18 +2556,152 @@ export const CheckoutRenderer = forwardRef<
           })}
         </div>
       )}
+      {planChosen && selectedGroup?.hasPacks ? (
+        <div className="space-y-2 border-t pt-4">
+          <h4 className={headingClass}>{copy.packTitle}</h4>
+          <div
+            className="space-y-2"
+            role="radiogroup"
+            aria-label={`${copy.packTitle}: ${selectedGroup.name}`}
+          >
+            {selectedGroup.choices.map((choice) => {
+              const packSelected = choice.key === selectedKey;
+              return (
+                <button
+                  key={choice.key}
+                  type="button"
+                  role="radio"
+                  aria-checked={packSelected}
+                  onClick={() => {
+                    choosePlan(choice);
+                    pickPlan();
+                  }}
+                  disabled={selectionLocked}
+                  className={cn(
+                    'block w-full text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60',
+                    !packSelected && 'border bg-gray-50',
+                  )}
+                  style={{
+                    ...optionRadius,
+                    ...(packSelected
+                      ? gradientBorder(brand, 'var(--color-gray-50)', brand.tint)
+                      : { borderColor: 'var(--checkout-option-border)' }),
+                  }}
+                >
+                  <span className="flex items-center gap-3 px-4 py-3">
+                    <RadioMark selected={packSelected} brand={brand} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-base text-gray-900">
+                        {choice.packLabel}
+                      </span>
+                      {choice.doseLabel ? (
+                        <span className="block text-sm" style={secondaryTone}>
+                          {choice.doseLabel}
+                        </span>
+                      ) : null}
+                    </span>
+                    <span className="shrink-0 text-lg text-gray-900">
+                      {formatMoney(choice.displayPrice)}
+                      <span className="text-base">{choice.suffix}</span>
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 
+  // The upsell offer, in the add-on's own words: its plan price, details and description.
+  const upsellDrug = upsellDrugId
+    ? (optionalDrugs.find((drug) => drug.id === upsellDrugId) ?? null)
+    : null;
+  const upsellModal =
+    upsellDrug && upsellLook !== 'off'
+      ? (() => {
+          const phase = getSelectedPhase(
+            upsellDrug,
+            module.getOptionalDrugPhase(upsellDrug.id),
+          );
+          const catalogueName = phase
+            ? getPhaseDrugName(phase, upsellDrug)
+            : upsellDrug.drug_name;
+          const name = hasText(copy.upsellProductName)
+            ? copy.upsellProductName
+            : catalogueName;
+          const monthlyPrice = module.getDrugPrice(upsellDrug);
+          const price =
+            monthlyPrice > 0
+              ? `${formatMoney(monthlyPrice, true)}${copy.perMonthSuffix}`
+              : '';
+          return (
+            <UpsellModal
+              look={upsellLook}
+              brand={brand}
+              primary={primary}
+              showImage={showImages}
+              onAdd={addUpsell}
+              onClose={closeUpsell}
+              offer={{
+                badge: copy.upsellBadge,
+                title: fill(copy.upsellTitle, { drug: name }),
+                description: upsellDrug.merchant_drug?.description ?? '',
+                imageUrl: getPhaseImage(phase, upsellDrug),
+                name,
+                price,
+                // The catalogue name without its bracketed prescribing note ("(15 tablets per month prescribed)").
+                subtitle:
+                  name === catalogueName
+                    ? ''
+                    : catalogueName.replace(/\s*\(.*$/, ''),
+                rows: [
+                  [copy.medicationTypeLabel, capitalize(upsellDrug.dosage_form)],
+                  [
+                    copy.medicationDoseLabel,
+                    doseText(phase?.strength ?? upsellDrug.strength, phase, upsellDrug),
+                  ],
+                  [
+                    copy.medicationTakeLabel,
+                    String(
+                      phase?.frequency ??
+                        upsellDrug.frequency ??
+                        upsellDrug.sig ??
+                        '',
+                    ),
+                  ],
+                ],
+                quantity: [addOnQuantity(upsellDrug), price]
+                  .filter(Boolean)
+                  .join('  '),
+                // The design's button carries the price without "/mo", which also keeps it on one line on a phone.
+                addLabel: [
+                  copy.addOnButtonLabel,
+                  monthlyPrice > 0 ? formatMoney(monthlyPrice, true) : '',
+                ]
+                  .filter(Boolean)
+                  .join(' '),
+                declineLabel: copy.upsellDeclineLabel,
+              }}
+            />
+          );
+        })()
+      : null;
+
   const addOnSection =
     optionalDrugs.length > 0 ? (
-      <div className={cn(cardClass, 'space-y-5')} style={cardStyle}>
+      <div
+        ref={addOnRef}
+        className={cn(cardClass, 'space-y-5')}
+        style={{ ...cardStyle, scrollMarginTop: basic ? 24 : 144 }}
+      >
         <div className="space-y-1">
-          <h3 className={cn(headingClass, stepTitleClass)}>
-            {stepTitle(planStep + 1, copy.addOnsTitle)}
+          <h3 className={stepHeadingClass}>
+            {titled(planStep + 1, copy.addOnsTitle)}
           </h3>
           {hasText(copy.addOnsSubtitle) ? (
-            <p className="text-base text-gray-600">{copy.addOnsSubtitle}</p>
+            <p className="text-base" style={subtitleStyle}>{copy.addOnsSubtitle}</p>
           ) : null}
         </div>
         {optionalDrugs.map((drug, index) => {
@@ -1968,15 +2709,17 @@ export const CheckoutRenderer = forwardRef<
           const phaseId: string | null = module.getOptionalDrugPhase(drug.id);
           const phase = getSelectedPhase(drug, phaseId);
           const phases = getActivePhases(drug);
-          const price = module.getDrugPrice(drug) * bundleSize;
-          const priceText = price > 0 ? formatMoney(price, true) : '';
-          // A unit without a count ("tablets") says nothing, so the price then sits under the name instead.
-          const quantityText =
-            drug.quantity != null && drug.quantity !== ''
-              ? [drug.quantity, drug.quantity_unit]
-                  .filter((part) => part != null && part !== '')
-                  .join(' ')
+          // The add-on is charged per refill, so it shows its monthly price; the order summary shows what the plan's months add up to.
+          const monthlyPrice = module.getDrugPrice(drug);
+          const priceText =
+            monthlyPrice > 0
+              ? `${formatMoney(monthlyPrice, true)}${copy.perMonthSuffix}`
               : '';
+          // A unit without a count ("tablets") says nothing, so the price then sits under the name instead.
+          const quantityText = addOnQuantity(drug);
+          // The single page shows a fixed quantity as a pill with the price, as its live block always has; the step
+          // pages show it as a table row with the price under the name.
+          const quantityPill = !stepMode && phases.length === 0 && Boolean(quantityText);
           const description = drug.merchant_drug?.description;
           return (
             <div
@@ -1995,10 +2738,10 @@ export const CheckoutRenderer = forwardRef<
                   />
                 ) : null}
                 <div className="min-w-0 flex-1 space-y-1">
-                  <p className="text-xl text-gray-900">
+                  <p className={medicationNameClass}>
                     {phase ? getPhaseDrugName(phase, drug) : drug.drug_name}
                   </p>
-                  {priceText && phases.length === 0 && !quantityText ? (
+                  {priceText && phases.length === 0 && !quantityPill ? (
                     <p className="text-base text-gray-600">{priceText}</p>
                   ) : null}
                 </div>
@@ -2025,7 +2768,7 @@ export const CheckoutRenderer = forwardRef<
                       {copy.addOnSavingsTitle}
                     </p>
                     {hasText(copy.addOnSavingsText) ? (
-                      <p className="text-[15px] leading-snug text-gray-600">
+                      <p className="text-base leading-snug text-gray-600">
                         {copy.addOnSavingsText}
                       </p>
                     ) : null}
@@ -2037,7 +2780,7 @@ export const CheckoutRenderer = forwardRef<
                   [copy.medicationTypeLabel, capitalize(drug.dosage_form)],
                   [
                     copy.medicationDoseLabel,
-                    String(phase?.strength ?? drug.strength ?? ''),
+                    doseText(phase?.strength ?? drug.strength, phase, drug),
                   ],
                   [
                     copy.medicationTakeLabel,
@@ -2045,11 +2788,15 @@ export const CheckoutRenderer = forwardRef<
                       phase?.frequency ?? drug.frequency ?? drug.sig ?? '',
                     ),
                   ],
+                  // With no quantity choices the quantity is a fact about the add-on, so it reads as a row.
+                  ...(phases.length === 0 && quantityText && !quantityPill
+                    ? [[copy.addOnQuantityLabel, quantityText] as [string, string]]
+                    : []),
                 ]}
               />
               {phases.length > 0 ? (
                 <div
-                  className="relative rounded-full"
+                  className={cn('relative', stepMode ? 'rounded-xl' : 'rounded-full')}
                   style={gradientBorder(brand, 'white')}
                 >
                   <select
@@ -2064,7 +2811,7 @@ export const CheckoutRenderer = forwardRef<
                     }
                     disabled={selectionLocked}
                     aria-label={copy.addOnQuantityLabel}
-                    className="h-11 w-full min-w-0 appearance-none rounded-full bg-transparent pl-4 pr-10 text-base text-gray-900 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                    className={cn('h-11 w-full min-w-0 appearance-none bg-transparent pl-4 pr-10 text-base text-gray-900 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60', stepMode ? 'rounded-xl' : 'rounded-full')}
                   >
                     <option value="">
                       {[quantityText || copy.standardDoseLabel, priceText]
@@ -2081,7 +2828,7 @@ export const CheckoutRenderer = forwardRef<
                       return (
                         <option key={option.id} value={option.id}>
                           {optionQuantity ||
-                            option.strength ||
+                            doseText(option.strength, option, drug) ||
                             phaseCycleLabel(copy, option)}
                         </option>
                       );
@@ -2092,31 +2839,81 @@ export const CheckoutRenderer = forwardRef<
                     aria-hidden="true"
                   />
                 </div>
-              ) : quantityText ? (
+              ) : quantityPill ? (
                 <p
-                  className="flex h-11 items-center gap-2 rounded-full px-4 text-base text-gray-900"
-                  style={gradientBorder(brand, 'white')}
+                  className="flex items-center gap-2 rounded-full px-4 py-2 text-base leading-snug text-gray-900"
+                  // At least the one-line pill's height; a 24px radius keeps the pill shape on one line and fits two.
+                  style={{
+                    ...gradientBorder(brand, 'white'),
+                    minHeight: 44,
+                    borderRadius: 24,
+                  }}
                 >
-                  <span>
+                  <span className="min-w-0">
                     {copy.addOnQuantityLabel}: {quantityText}
                   </span>
                   {priceText ? (
-                    <span className="font-semibold">{priceText}</span>
+                    <span className="shrink-0 whitespace-nowrap font-semibold">
+                      {priceText}
+                    </span>
                   ) : null}
                 </p>
               ) : null}
+              {basic ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    update(() => module.toggleOptionalDrug(drug.id))
+                  }
+                  onMouseEnter={() => setHoveredAddOn(drug.id)}
+                  onMouseLeave={() => setHoveredAddOn(null)}
+                  disabled={selectionLocked}
+                  aria-pressed={isSelected}
+                  className="flex h-12 w-full items-center justify-center gap-2 rounded-full px-6 text-base font-medium disabled:cursor-not-allowed disabled:opacity-60"
+                  // A ghost button: the brand border and text, filled with the gradient and white text on hover.
+                  // No colour transition: the gradient can't fade, so fading the text alone hides it for a moment.
+                  style={
+                    hoveredAddOn === drug.id && !selectionLocked
+                      ? {
+                          border: '1px solid transparent',
+                          background: `${brand.gradient} border-box`,
+                          color: 'white',
+                        }
+                      : {
+                          ...gradientBorder(brand, 'white'),
+                          color: primary,
+                        }
+                  }
+                >
+                  {isSelected ? (
+                    <Check className="size-4" aria-hidden="true" />
+                  ) : (
+                    <Plus className="size-4" aria-hidden="true" />
+                  )}
+                  <span>
+                    {isSelected ? copy.addOnAddedLabel : copy.addOnButtonLabel}
+                  </span>
+                </button>
+              ) : (
               <button
                 type="button"
                 onClick={() => update(() => module.toggleOptionalDrug(drug.id))}
                 disabled={selectionLocked}
                 aria-pressed={isSelected}
+                // The single page keeps its white button with a soft shadow, picked or not.
                 className={
-                  isSelected
-                    ? 'flex h-14 w-full items-center justify-center gap-3 rounded-full bg-white px-6 text-lg font-medium text-gray-900 disabled:cursor-not-allowed disabled:opacity-60'
-                    : darkButtonClass
+                  !stepMode
+                    ? 'flex h-14 w-full items-center justify-center gap-3 rounded-full bg-white px-6 text-lg font-medium text-gray-900 transition-opacity hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-60'
+                    : isSelected
+                      ? 'flex h-14 w-full items-center justify-center gap-3 rounded-full border bg-white px-6 text-lg font-medium text-gray-900 disabled:cursor-not-allowed disabled:opacity-60'
+                      : darkButtonClass
                 }
                 style={
-                  isSelected ? softShadow('0 2px 10px', 0.08) : darkButtonStyle
+                  !stepMode
+                    ? softShadow('0 2px 10px', 0.08)
+                    : isSelected
+                      ? { borderColor: 'var(--color-gray-300)' }
+                      : darkButtonStyle
                 }
               >
                 <span>
@@ -2124,6 +2921,16 @@ export const CheckoutRenderer = forwardRef<
                 </span>
                 <AccentDot icon={isSelected ? Check : Plus} brand={brand} />
               </button>
+              )}
+              {onePage && !isSelected && hasText(copy.addOnSkipLabel) ? (
+                <button
+                  type="button"
+                  onClick={() => bringIntoView(nextStepTarget())}
+                  className="mx-auto block text-base text-gray-900 underline underline-offset-4"
+                >
+                  {copy.addOnSkipLabel}
+                </button>
+              ) : null}
             </div>
           );
         })}
@@ -2136,6 +2943,17 @@ export const CheckoutRenderer = forwardRef<
 
   // Your plan leaves for Shipping once every required medication group has a pick and a plan is chosen, and the
   // preferred medication lookup has settled: the pages after it no longer change the medication.
+  const selectionIncomplete =
+    !!module &&
+    ((module.getDrugGroups?.() ?? []).some(
+      (group: any) =>
+        group.is_required &&
+        group.drugs?.length &&
+        !module.getDrugGroupSelection(group.id)?.length,
+    ) ||
+      ((module.getVariants?.() ?? []).length > 0 &&
+        !module.getSelectedEmrVariantId?.()) ||
+      planMissing);
   const continueToShipping = () => {
     if (locked || summaryPending) return;
     const missing =
@@ -2147,15 +2965,40 @@ export const CheckoutRenderer = forwardRef<
       ) ||
       ((module.getVariants?.() ?? []).length > 0 &&
         !module.getSelectedEmrVariantId?.());
+    if (!missing && planMissing) {
+      setActionError(copy.planRequiredMessage);
+      bringIntoView(planRef.current);
+      return;
+    }
     setActionError(missing ? stepCopy.selectionMissingMessage : '');
     if (!missing) survey.goToNextBlock();
   };
+
+  const selectionContinue = (
+    <div ref={continueRef} className="space-y-4">
+      {error ? <InlineMessage tone="error">{error}</InlineMessage> : null}
+      {actionError ? (
+        <InlineMessage tone="error">{actionError}</InlineMessage>
+      ) : null}
+      <div ref={floating ? setCompleteNode : undefined}>
+        <PrimaryButton
+          icon={ArrowRight}
+          onClick={continueToShipping}
+          disabled={locked || summaryPending}
+          muted={selectionIncomplete}
+          brand={brand}
+        >
+          {stepCopy.selectionContinueLabel}
+        </PrimaryButton>
+      </div>
+    </div>
+  );
 
   const benefitsSection = (
     <div className={cn(bandClass, 'space-y-6 py-8')} style={bandStyle}>
       {benefits.length > 0 ? (
         <div className="space-y-5">
-          <h3 className={cn(headingClass, 'text-2xl')}>{benefitsTitle}</h3>
+          <h3 className={headingClass}>{benefitsTitle}</h3>
           <ul className="space-y-3">
             {benefits.map((benefit, index) => {
               const Icon = BENEFIT_ICONS[benefit.icon] ?? Check;
@@ -2179,21 +3022,9 @@ export const CheckoutRenderer = forwardRef<
         </div>
       ) : null}
       {step === 'selection' ? (
-        <div className="space-y-4">
-          {error ? <InlineMessage tone="error">{error}</InlineMessage> : null}
-          {actionError ? (
-            <InlineMessage tone="error">{actionError}</InlineMessage>
-          ) : null}
-          <PrimaryButton
-            icon={ArrowRight}
-            onClick={continueToShipping}
-            disabled={locked || summaryPending}
-            brand={brand}
-          >
-            {stepCopy.selectionContinueLabel}
-          </PrimaryButton>
-        </div>
-      ) : (
+        selectionContinue
+      ) : floats ? null : (
+        // Where Complete My Order floats, it already takes the patient to checkout.
         <PrimaryButton icon={ArrowRight} onClick={jumpToCheckout} brand={brand}>
           {copy.checkoutJumpLabel}
         </PrimaryButton>
@@ -2203,11 +3034,15 @@ export const CheckoutRenderer = forwardRef<
 
   const fieldId = (name: string) => `${fieldName}-${name}`;
   const shippingSection = (
-    <div className={cn(cardClass, 'space-y-4')} style={cardStyle}>
+    <div
+      ref={shippingRef}
+      className={cn(cardClass, 'space-y-4')}
+      style={{ ...cardStyle, scrollMarginTop: basic ? 24 : 144 }}
+    >
       <h3
         className={cn(
           headingClass,
-          'border-b border-gray-200 pb-3 text-[17px]',
+          'border-b border-gray-200 pb-3',
         )}
       >
         {copy.shippingTitle}
@@ -2274,7 +3109,13 @@ export const CheckoutRenderer = forwardRef<
         </div>
       ) : null}
 
-      <div className="space-y-1">
+      <div className="relative space-y-1" onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          cancelAddressSearch();
+          setAddressSearchFocused(false);
+          setAddressSuggestions([]);
+        }
+      }}>
         <label
           htmlFor={fieldId('line1')}
           className={labelClass}
@@ -2285,13 +3126,43 @@ export const CheckoutRenderer = forwardRef<
         <input
           id={fieldId('line1')}
           name="address-line1"
-          autoComplete="address-line1"
+          autoComplete="off"
           value={address.line1}
+          onFocus={() => setAddressSearchFocused(true)}
           onChange={(event) => editAddress('line1', event.target.value)}
           placeholder={copy.streetPlaceholder}
           disabled={locked}
           className={inputClass}
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={addressSearchFocused && addressSuggestions.length > 0}
+          aria-controls={fieldId('address-suggestions')}
         />
+        {addressSearchLoading ? (
+          <span className="text-xs text-gray-500" role="status">Searching addresses…</span>
+        ) : null}
+        {addressSearchFocused && addressSuggestions.length > 0 && !locked ? (
+          <div
+            id={fieldId('address-suggestions')}
+            role="listbox"
+            aria-label="Suggested street addresses"
+            className="absolute z-30 mt-1 max-h-60 w-full overflow-y-auto rounded-md border border-gray-200 bg-white py-1 shadow-lg"
+          >
+            {addressSuggestions.map((suggestion, index) => (
+              <button
+                key={`${suggestion.placeId ?? suggestion.line1 ?? index}-${index}`}
+                type="button"
+                role="option"
+                aria-selected={false}
+                onMouseDown={(event) => event.preventDefault()}
+                className="block w-full px-3 py-2 text-left text-base text-gray-900 hover:bg-gray-100 focus:bg-gray-100"
+                onClick={() => chooseAddressSuggestion(suggestion)}
+              >
+                {describeAddress(suggestion) || suggestion.formattedAddress || suggestion.description}
+              </button>
+            ))}
+          </div>
+        ) : null}
       </div>
       <div className="space-y-1">
         <label
@@ -2385,7 +3256,11 @@ export const CheckoutRenderer = forwardRef<
             autoComplete="postal-code"
             inputMode="numeric"
             value={address.zip}
-            onChange={(event) => editAddress('zip', event.target.value)}
+            onChange={(event) =>
+              // US ZIP: five digits only.
+              editAddress('zip', event.target.value.replace(/\D/g, '').slice(0, 5))
+            }
+            maxLength={5}
             placeholder={copy.zipPlaceholder}
             disabled={locked}
             className={inputClass}
@@ -2398,7 +3273,7 @@ export const CheckoutRenderer = forwardRef<
           className="text-base text-red-700"
           role="alert"
         >
-          {eligibility.error || copy.ineligibleStateMessage}
+          {ineligibleStateText(module, copy, address)}
         </p>
       )}
     </div>
@@ -2437,26 +3312,30 @@ export const CheckoutRenderer = forwardRef<
       </div>
     ) : null;
 
+  // The scroll margin clears the phone's sticky summary bar, which the basic look doesn't have.
   const paymentSection = (
-    <div className={cn(cardClass, 'space-y-4')} style={cardStyle}>
-      <h3 className={cn(headingClass, 'text-[17px]')}>{copy.paymentTitle}</h3>
+    <div
+      ref={paymentRef}
+      className={cn(cardClass, 'space-y-4')}
+      style={{ ...cardStyle, scrollMarginTop: basic ? 24 : 144 }}
+    >
+      <h3 className={headingClass}>{copy.paymentTitle}</h3>
       {hasText(copy.paymentNote) ? (
-        <p className="text-base text-gray-600">{copy.paymentNote}</p>
+        <p className="text-base" style={subtitleStyle}>{copy.paymentNote}</p>
       ) : null}
       {prepaidStatus}
       {!Payment || !authToken || !module.merchant || !checkout ? (
         <InlineMessage>{copy.verificationRequiredMessage}</InlineMessage>
-      ) : paymentComplete ? (
-        <InlineMessage tone="success">
-          {copy.paymentConfirmedMessage}
-        </InlineMessage>
-      ) : !quoteReady ? null : (
+      ) : paymentComplete ? null : !quoteReady ? null : (
         <Payment
           key={`${authToken}:${checkout.signature}`}
           paymentElementLayout="tabs"
           embedded
           hideSubmitButton
           formRef={formRef}
+          onCompleteChange={(complete: boolean) =>
+            setCardIncomplete(!complete)
+          }
           onProcessingChange={(next: boolean) => {
             if (!next && pendingPayment.current) {
               pendingPayment.current = false;
@@ -2470,6 +3349,9 @@ export const CheckoutRenderer = forwardRef<
           merchantId={module.merchant.id}
           authToken={authToken}
           chargeMode={checkout.chargeMode}
+          paymentTiming={
+            isPaymentDeferred(module) ? 'final_submit' : undefined
+          }
           authorizationPlanSlug={module.slug ?? undefined}
           authorizationVariantId={checkout.selection?.variantId ?? null}
           authorizationDrugSelections={checkout.selection?.drugSelection}
@@ -2546,6 +3428,7 @@ export const CheckoutRenderer = forwardRef<
             paymentInFlight.current = false;
             setPending(false);
             releaseAfterUnmount();
+            setCardError(message);
             setActionError(message);
           }}
           appearance={{
@@ -2574,38 +3457,48 @@ export const CheckoutRenderer = forwardRef<
         </p>
       ) : null}
       {error ? <InlineMessage tone="error">{error}</InlineMessage> : null}
-      {actionError ? (
-        <InlineMessage tone="error">{actionError}</InlineMessage>
+      {actionError && !(actionError === cardError && cardErrorShownAbove) ? (
+        <InlineMessage tone="error">
+          {actionError}
+          {actionError === cardError && hasText(copy.paymentErrorHint)
+            ? ` ${copy.paymentErrorHint}`
+            : null}
+        </InlineMessage>
       ) : null}
       {orderSubmitted ? (
         <InlineMessage tone="success">
-          {copy.orderSubmittedMessage}
+          {copy.orderSuccessMessage}
         </InlineMessage>
       ) : null}
+      {/* Core's submit returned but the platform hasn't confirmed the enrollment or left the page. The order has
+          usually gone through by then, so point to the patient portal rather than offering a second submit. */}
       {submitStalled && paymentComplete && !orderSubmitted && !actionError ? (
         <div className="space-y-2">
-          <InlineMessage tone="error">{copy.submitErrorMessage}</InlineMessage>
-          <button
-            type="button"
-            onClick={completeOrder}
-            disabled={locked}
-            className="w-full text-base font-medium underline underline-offset-4 disabled:opacity-50"
-          >
-            {copy.retryLabel}
-          </button>
+          <InlineMessage tone="info">{copy.submitPendingMessage}</InlineMessage>
+          {hasText(copy.portalLinkLabel) && hasText(copy.portalLinkUrl) ? (
+            <a
+              href={copy.portalLinkUrl}
+              className="block w-full text-center text-base font-medium underline underline-offset-4"
+            >
+              {copy.portalLinkLabel}
+            </a>
+          ) : null}
         </div>
       ) : null}
-      <PrimaryButton
-        icon={Lock}
-        onClick={completeOrder}
-        disabled={locked || orderSubmitted}
-        busy={pending || survey.isSubmitting}
-        brand={brand}
-      >
-        {pending || survey.isSubmitting
-          ? copy.processingLabel
-          : copy.completeOrderLabel}
-      </PrimaryButton>
+      <div ref={floating ? setCompleteNode : undefined}>
+        <PrimaryButton
+          icon={Lock}
+          onClick={() => nudgeThenComplete(false)}
+          disabled={locked || orderSubmitted}
+          busy={pending || survey.isSubmitting}
+          muted={!orderReady || planMissing}
+          brand={brand}
+        >
+          {pending || survey.isSubmitting
+            ? copy.processingLabel
+            : copy.completeOrderLabel}
+        </PrimaryButton>
+      </div>
       {footnotes.length > 0 ? (
         <div className="space-y-2">
           {footnotes.map((line, index) => (
@@ -2645,7 +3538,10 @@ export const CheckoutRenderer = forwardRef<
     syncPatientInfo();
     const problem = shippingError(module, copy);
     setActionError(problem ?? '');
-    if (!problem) survey.goToNextBlock();
+    if (problem) return;
+    // With the offer on this step, the first Continue to payment of the visit opens it; settling it goes on.
+    if (openUpsell()) return;
+    survey.goToNextBlock();
   };
 
   const shippingContinue = (
@@ -2654,14 +3550,17 @@ export const CheckoutRenderer = forwardRef<
       {actionError ? (
         <InlineMessage tone="error">{actionError}</InlineMessage>
       ) : null}
-      <PrimaryButton
-        icon={ArrowRight}
-        onClick={continueToPayment}
-        disabled={locked}
-        brand={brand}
-      >
-        {stepCopy.shippingContinueLabel}
-      </PrimaryButton>
+      <div ref={floating ? setCompleteNode : undefined}>
+        <PrimaryButton
+          icon={ArrowRight}
+          onClick={continueToPayment}
+          disabled={locked}
+          muted={!module || shippingError(module, copy) !== null}
+          brand={brand}
+        >
+          {stepCopy.shippingContinueLabel}
+        </PrimaryButton>
+      </div>
     </div>
   );
 
@@ -2677,6 +3576,7 @@ export const CheckoutRenderer = forwardRef<
       <p
         className="min-w-0 text-base text-gray-900"
         style={hasShippingAddress ? undefined : secondaryTone}
+        data-recording-mask
       >
         {hasShippingAddress
           ? fill(stepCopy.shipToTemplate, {
@@ -2697,12 +3597,254 @@ export const CheckoutRenderer = forwardRef<
     </div>
   );
 
-  const checkoutHeading = (
+  const crumbed = hasText(copy.breadcrumbRoot) && step !== 'selection';
+  const crumbTitle = crumbed ? (
     <div className="space-y-1">
-      <h2 className={cn(headingClass, 'text-2xl')}>{copy.checkoutTitle}</h2>
+      <h1 className={pageTitleClass}>
+        <span style={subtitleStyle}>{copy.breadcrumbRoot}</span>
+        <ChevronRight
+          className="mx-1 inline size-5 align-[-2px]"
+          style={subtitleStyle}
+          aria-hidden="true"
+        />
+        {headerTitle}
+      </h1>
       {hasText(copy.checkoutSubtitle) ? (
-        <p className="text-base text-gray-600">{copy.checkoutSubtitle}</p>
+        <p className="text-base" style={subtitleStyle}>{copy.checkoutSubtitle}</p>
       ) : null}
+    </div>
+  ) : null;
+
+  const checkoutHeading = crumbed ? null : (
+    <div className="space-y-1">
+      <h2 className={headingClass}>{copy.checkoutTitle}</h2>
+      {hasText(copy.checkoutSubtitle) ? (
+        <p className="text-base" style={subtitleStyle}>{copy.checkoutSubtitle}</p>
+      ) : null}
+    </div>
+  );
+
+  // Bask's order: the treatment, what's included, the plan with its total, the add-on, the discount, then payment.
+  // While the in-page Complete My Order is off screen, a copy floats at the bottom of the screen, at every width. Off
+  // when the block's floatingCompleteButton setting is false.
+  const floatingBar =
+    !barShown ? null : (
+    <div
+      style={{
+        position: 'fixed',
+        insetInline: 0,
+        bottom: 0,
+        zIndex: 40,
+        padding: '12px 16px calc(12px + env(safe-area-inset-bottom, 0px))',
+        // See-through: the page shows under the bar and only the button takes taps.
+        pointerEvents: 'none',
+      }}
+    >
+      <div
+        className={wide && barBox ? undefined : 'mx-auto'}
+        style={{
+          pointerEvents: 'auto',
+          borderRadius: 9999,
+          ...softShadow('0 8px 24px', 0.18),
+          // On desktop the bar sits over the in-page button's column, not the middle of the page.
+          ...(wide && barBox
+            ? { marginLeft: barBox.left - 16, width: barBox.width }
+            : { maxWidth: 560 }),
+        }}
+      >
+        {/* The bar holds only the button; the agreement stays under the card. */}
+        {continuing ? (
+          <PrimaryButton
+            icon={ArrowRight}
+            onClick={step === 'selection' ? continueToShipping : continueToPayment}
+            disabled={locked || (step === 'selection' && summaryPending)}
+            muted={
+              step === 'selection'
+                ? selectionIncomplete
+                : !module || shippingError(module, copy) !== null
+            }
+            brand={brand}
+          >
+            {step === 'selection'
+              ? stepCopy.selectionContinueLabel
+              : stepCopy.shippingContinueLabel}
+          </PrimaryButton>
+        ) : (
+          <PrimaryButton
+            icon={Lock}
+            onClick={() => nudgeThenComplete(true)}
+            disabled={locked}
+            busy={pending || survey.isSubmitting}
+            muted={!orderReady || planMissing}
+            brand={brand}
+          >
+            {pending || survey.isSubmitting
+              ? copy.processingLabel
+              : copy.completeOrderLabel}
+          </PrimaryButton>
+        )}
+      </div>
+    </div>
+    );
+
+  const basicHeading = (title: string, subtitle: string) => (
+    <div className="space-y-1">
+      <h1 className={pageTitleClass}>
+        {title}
+      </h1>
+      {hasText(subtitle) ? (
+        <p className="text-base" style={subtitleStyle}>{subtitle}</p>
+      ) : null}
+    </div>
+  );
+
+  const basicBenefits =
+    benefits.length > 0 ? (
+      <div className={cn(cardClass, 'space-y-4')} style={cardStyle}>
+        <h3 className={headingClass}>{benefitsTitle}</h3>
+        <ul className="space-y-3">
+          {benefits.map((benefit, index) => (
+            <li
+              key={`${benefit.title}-${index}`}
+              className="flex items-start gap-3 text-base leading-snug text-gray-900"
+            >
+              <Check
+                className="mt-0.5 size-5 shrink-0"
+                style={{ color: primary }}
+                aria-hidden="true"
+              />
+              <span>
+                <span className="font-semibold">{benefit.title}</span>
+                {benefit.description ? ` ${benefit.description}` : null}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    ) : null;
+
+  const basicDiscountBody = (
+    pricing.couponCode ? (
+      <div className="flex items-center justify-between gap-3 text-base">
+        <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-gray-600">
+          <span>
+            {fill(copy.discountLineTemplate, { code: pricing.couponCode })}
+          </span>
+          <button
+            type="button"
+            onClick={removeCoupon}
+            disabled={selectionLocked}
+            className="inline-flex items-center gap-1 underline underline-offset-4 disabled:opacity-50"
+          >
+            <X className="size-3.5" aria-hidden="true" />
+            {copy.changeCouponLabel}
+          </button>
+        </span>
+        <span
+          className="shrink-0"
+          style={{
+            color: theme.colors?.success || themes.default.colors.success,
+          }}
+        >
+          - {formatMoney(pricing.discount, true)}
+        </span>
+      </div>
+    ) : (
+      discountField
+    )
+  );
+  const basicDiscount = (
+  <div className={cn(cardClass, 'space-y-3')} style={cardStyle}>
+    <h3 className={headingClass}>
+      {copy.discountTitle}
+    </h3>
+    {basicDiscountBody}
+  </div>
+  );
+
+  const basicCheckout = (
+  <section
+    ref={(node) => {
+      checkoutRef.current = node;
+    }}
+    className="space-y-4"
+    style={{ scrollMarginTop: 24 }}
+  >
+    {hasShippingAddress ? null : addressLine}
+    {paymentSection}
+    {completionSection}
+  </section>
+  );
+
+  // The page after Your plan and Shipping: the address, a recap of the picks with a link back to change them, then
+  // payment. The recap is the order summary, which also holds the discount field and the totals.
+  const choicesPageIndex = (survey.surveyData?.rootNode?.items ?? []).findIndex(
+    (item: any) => Boolean(findBlock(item, 'checkoutSelection')),
+  );
+  const basicRecap = (
+    <div className={cn(cardClass, 'space-y-4')} style={cardStyle}>
+      <div className="flex items-baseline justify-between gap-3">
+        <h3 className={headingClass}>
+          {stepCopy.orderRecapTitle}
+        </h3>
+        {choicesPageIndex >= 0 && choicesPageIndex < survey.currentPage ? (
+          <button
+            type="button"
+            onClick={() => survey.goToPage(choicesPageIndex)}
+            disabled={locked}
+            className="shrink-0 text-base text-gray-900 underline underline-offset-4 disabled:opacity-50"
+          >
+            {stepCopy.changeChoicesLabel}
+          </button>
+        ) : null}
+      </div>
+      {orderSummary}
+    </div>
+  );
+
+  // Bask's order: the treatment, what's included, the plan with its total, the add-on, the discount, then payment.
+  // With a Your plan page, Your plan ends at the add-ons and Payment starts at the address.
+  const basicColumn = (
+    <div
+      className="mx-auto w-full min-w-0 space-y-6"
+      style={{ maxWidth: 560, ...(edge ? { paddingInline: 16 } : {}) }}
+    >
+      {choicesShown ? (
+        <>
+          {basicHeading(copy.personalizeTitle, copy.personalizeSubtitle)}
+          {hasText(preferredMessage) ? (
+            <InlineMessage>{preferredMessage}</InlineMessage>
+          ) : null}
+          {medicationSection}
+          {medications.length > 0 ? null : basicBenefits}
+          {planSection}
+          {step === 'selection' && !summaryPending && pricing.couponCode ? (
+            <div className="px-1">{basicDiscountBody}</div>
+          ) : null}
+          {summaryPending ? null : totalBand}
+          {step === 'selection' && !summaryPending && !pricing.couponCode ? (
+            <div className="px-1">{basicDiscountBody}</div>
+          ) : null}
+          {addOnSection}
+          {step === 'selection' ? (
+            selectionContinue
+          ) : (
+            <>
+              {basicDiscount}
+              {basicCheckout}
+            </>
+          )}
+        </>
+      ) : (
+        <>
+          {basicHeading(copy.checkoutTitle, copy.checkoutSubtitle)}
+          {/* Without an address, the checkout section shows the missing-address line itself. */}
+          {hasShippingAddress ? addressLine : null}
+          {basicRecap}
+          {basicCheckout}
+        </>
+      )}
+      {floatingBar}
     </div>
   );
 
@@ -2711,11 +3853,12 @@ export const CheckoutRenderer = forwardRef<
       className="min-w-0 space-y-6"
       style={edge ? { paddingInline: 16 } : undefined}
     >
-      {wide ? (
-        <h1 className={cn(headingClass, 'text-[28px] leading-tight')}>
-          {headerTitle}
-        </h1>
-      ) : null}
+      {crumbTitle ??
+        (wide ? (
+          <h1 className={pageTitleClass}>
+            {headerTitle}
+          </h1>
+        ) : null)}
 
       {step === 'shipping' ? (
         <section className="space-y-4">
@@ -2728,11 +3871,11 @@ export const CheckoutRenderer = forwardRef<
           {choicesShown ? (
             <section className="space-y-4">
               <div className="space-y-1">
-                <h2 className={cn(headingClass, 'text-2xl')}>
+                <h2 className={headingClass}>
                   {copy.personalizeTitle}
                 </h2>
                 {hasText(copy.personalizeSubtitle) ? (
-                  <p className="text-base text-gray-600">
+                  <p className="text-base" style={subtitleStyle}>
                     {copy.personalizeSubtitle}
                   </p>
                 ) : null}
@@ -2756,8 +3899,9 @@ export const CheckoutRenderer = forwardRef<
               }}
               className="scroll-mt-36 space-y-4"
             >
+              {step === 'payment' ? addressLine : null}
               {checkoutHeading}
-              {step === 'payment' ? addressLine : shippingSection}
+              {step === 'payment' ? null : shippingSection}
               {paymentSection}
               {completionSection}
             </section>
@@ -2779,7 +3923,11 @@ export const CheckoutRenderer = forwardRef<
         width: edge ? `calc(100% + ${edge * 2}px)` : undefined,
       }}
     >
+      {upsellModal}
       {/* formColumn keeps the same parent and position in both layouts, so a resize never remounts the card form. */}
+      {basic ? (
+        basicColumn
+      ) : (
       <div
         className={wide ? 'grid items-start gap-8' : 'space-y-6'}
         style={
@@ -2788,21 +3936,28 @@ export const CheckoutRenderer = forwardRef<
       >
         {wide ? null : (
           <div
+            ref={summaryRef}
             className={cn(
               'sticky top-0 z-30 bg-white px-4',
               !summaryOpen && 'border-b border-gray-200',
               !edge && 'rounded-[20px]',
             )}
           >
-            <h1
-              className={cn(
-                headingClass,
-                'pb-4 pt-6 text-[28px] leading-tight',
-              )}
-            >
-              {headerTitle}
-            </h1>
-            <div className="border-t border-gray-200">{summaryBar}</div>
+            {crumbed ? (
+              summaryBar
+            ) : (
+              <>
+                <h1
+                  className={cn(
+                    headingClass,
+                    'pb-4 pt-6',
+                  )}
+                >
+                  {headerTitle}
+                </h1>
+                <div className="border-t border-gray-200">{summaryBar}</div>
+              </>
+            )}
             {/* The open summary drops over the page rather than pushing it down. */}
             {summaryOpen ? (
               <div
@@ -2828,6 +3983,7 @@ export const CheckoutRenderer = forwardRef<
           />
         ) : null}
         {formColumn}
+        {floatingBar}
         {wide ? (
           <aside
             className={cn(cardClass, 'sticky top-6 space-y-4 p-5')}
@@ -2841,6 +3997,7 @@ export const CheckoutRenderer = forwardRef<
           </aside>
         ) : null}
       </div>
+      )}
     </div>
   );
 });

@@ -47,13 +47,19 @@ export const softShadow = (
 
 export const cardClass = 'rounded-[20px] bg-white p-4';
 export const cardStyle = softShadow('0 1px 3px', 0.04);
-export const headingClass = 'font-normal tracking-[-0.02em] text-gray-900';
-// Figma's type scale for the numbered step titles and the medication name (card and order summary).
-export const stepTitleClass = 'text-2xl leading-[28px] tracking-[-0.04em]';
+// Every checkout title in the question fonts, like the BMI step: 16px, semibold, #1C1C1C.
+export const headingClass = 'text-base leading-6 font-semibold text-[#1C1C1C]';
+// The page title matches the intake's question titles.
+export const pageTitleClass = 'text-balance text-2xl font-semibold text-[#1C1C1C]';
+// The numbered steps lead the page, one size above the 16px text inside them.
+export const stepHeadingClass = 'text-xl font-semibold text-[#1C1C1C]';
+// Subtitles in the question description grey, like the BMI step. Core's gray-600 is set inline because
+// the block root repaints gray-* with the theme's tones, and the served CSS has no class for this grey.
+export const subtitleStyle: React.CSSProperties = { color: 'oklch(0.446 0.03 256.8)' };
 // Long drug names wrap onto even lines rather than leaving the dose alone on the second.
 export const medicationNameClass =
   'text-balance text-base leading-5 font-medium tracking-[-0.01em] text-gray-900';
-export const labelClass = 'block text-sm';
+export const labelClass = 'block text-base';
 export const labelTone: React.CSSProperties = {
   color: 'var(--checkout-text-label)',
 };
