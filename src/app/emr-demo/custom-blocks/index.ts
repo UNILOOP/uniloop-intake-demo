@@ -8,6 +8,7 @@ import { GenderInformationBlock } from './authv2/GenderBlock';
 import { AuthInformationBlock } from './authv2/AuthInformation';
 import { BMIInformationBlock } from './authv2/BMIInformationBlock';
 import { VitalsInformationBlock } from './authv2/VitalsBlock';
+import { StateAvailabilityBlock } from './StateAvailabilityBlock';
 import { registerBlock } from '@/packages/survey-form-package/src/blocks';
 
 /**
@@ -23,6 +24,7 @@ export const EmrCustomBlocks: BlockDefinition[] = [
   VitalsInformationBlock,
   EmrDrugSelectionBlock,
   EmrCheckoutBlock,
+  StateAvailabilityBlock,
 ];
 
 export const getSystemBlocks = () => {
@@ -35,6 +37,7 @@ export const getSystemBlocks = () => {
     VitalsInformationBlock,
     EmrDrugSelectionBlock,
     EmrCheckoutBlock,
+    StateAvailabilityBlock,
   ];
   blockList.forEach((block) => {
     registerBlock(block);
